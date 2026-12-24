@@ -77,6 +77,47 @@
               (is (= :timeout (:super-rss/error (ex-data result))))
               (is (< elapsed 3000)))))))))
 
+(defn- with-endless-response
+  "Call `f` with the url of a server whose first response never ends, and a promise
+   delivered once the client has hung up on it. Later responses are empty."
+  [status content-type f]
+  (let [hung-up (promise)
+        served? (atom false)
+        stopped? (atom false)
+        pool (Executors/newCachedThreadPool)
+        server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+    (.setExecutor server pool)
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (.add (.getResponseHeaders exchange) "Content-Type" content-type)
+                        (.sendResponseHeaders exchange status 0)
+                        (let [body (.getResponseBody exchange)]
+                          (if (compare-and-set! served? false true)
+                            (try
+                              (while (not @stopped?)
+                                (.write body (byte-array 65536)))
+                              (catch java.io.IOException _
+                                (deliver hung-up true)))
+                            (.close exchange))))))
+    (.start server)
+    (try
+      (f (str "http://127.0.0.1:" (.getPort (.getAddress server)) "/feed") hung-up)
+      (finally
+        (reset! stopped? true)
+        (.stop server 0)
+        (.shutdownNow pool)))))
+
+(deftest rejected-response-is-closed-test
+  (testing "remus throws on these without closing the body, which would hold the connection open"
+    (doseq [[status content-type] [[500 "text/html"]
+                                   [200 "text/html"]]]
+      (testing (str status " " content-type)
+        (with-endless-response status content-type
+          (fn [url hung-up]
+            (normal/fetch-rss url {:timeout 2000})
+            (is (true? (deref hung-up 3000 :still-open)))))))))
+
 (deftest zero-timeout-means-no-limit-test
   (testing "0 is no limit for remus as well as for OkHttp"
     (let [slow-feed (fn [] (Thread/sleep 50) :feed)]

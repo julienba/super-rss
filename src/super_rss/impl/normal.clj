@@ -1,5 +1,6 @@
 (ns super-rss.impl.normal
-  (:require [clojure.string :as string]
+  (:require [babashka.http-client.interceptors :as interceptors]
+            [clojure.string :as string]
             [clojure.tools.logging :as log]
             [net.cgrand.enlive-html :as html]
             [remus :as remus]
@@ -7,7 +8,7 @@
             [super-rss.html :as rss.html]
             [super-rss.http :as http]
             [super-rss.util :as util])
-  (:import [java.io ByteArrayInputStream]
+  (:import [java.io ByteArrayInputStream InputStream]
            [java.net SocketTimeoutException]
            [java.util.concurrent ExecutionException FutureTask TimeUnit TimeoutException]))
 
@@ -96,6 +97,23 @@
         (throw (error/feed-error website-url e)))
       nil)))
 
+(defn- parse-url
+  "`remus/parse-url`, closing the response body whatever happens. remus throws on a
+   non-200 or non-XML response without closing it, which leaves the connection open."
+  [url opts]
+  (let [body (atom nil)
+        ; Last in the chain is first to see the response, before the body gets wrapped
+        ; for decompression, which can itself throw
+        capture-body {:name ::capture-body
+                      :response (fn [response]
+                                  (reset! body (:body response))
+                                  response)}]
+    (try
+      (remus/parse-url url (assoc opts :interceptors
+                                  (conj interceptors/default-interceptors capture-body)))
+      (finally
+        (some-> ^InputStream @body .close)))))
+
 (defn- with-deadline
   "Call `f`, giving up with a SocketTimeoutException after `timeout-ms`,
    0 meaning no limit as it does for OkHttp.
@@ -136,8 +154,8 @@
   [url {:keys [timeout throw?]}]
   (try
     (let [{:keys [feed]} (with-deadline (or timeout 10000)
-                           #(remus/parse-url url {:insecure? true
-                                                  :headers {"User-Agent" "super-rss rss-reader"}}))]
+                           #(parse-url url {:insecure? true
+                                            :headers {"User-Agent" "super-rss rss-reader"}}))]
       {:title (some-> (:title feed) (string/trim))
        :description (some-> (:description feed) (string/trim))
        :entries (:entries feed)})
