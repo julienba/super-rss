@@ -11,9 +11,10 @@
    A dead domain and a one-off timeout are opposite situations: one should stop
    being retried, the other should be tried again tomorrow."
   (:require [clojure.string :as string])
-  (:import [com.rometools.rome.io FeedException]
-           [java.io InterruptedIOException]
+  (:import [com.rometools.rome.io FeedException XmlReaderException]
+           [java.io InterruptedIOException UnsupportedEncodingException]
            [java.net ConnectException NoRouteToHostException SocketTimeoutException UnknownHostException]
+           [java.nio.channels UnresolvedAddressException]
            [org.xml.sax SAXException]))
 
 (def ^:private challenge-body-pattern
@@ -67,6 +68,12 @@
 (defn- causes [e]
   (take-while some? (iterate ex-cause e)))
 
+(defn- unresolved-host?
+  "The JDK HTTP client, which remus uses, reports a host that does not resolve as a
+   ConnectException with an UnresolvedAddressException further down the chain."
+  [e]
+  (boolean (some #(instance? UnresolvedAddressException %) (causes e))))
+
 (defn- exception-response
   "The HTTP response an exception carries, if any.
    remus raises a non-2xx as a plain RuntimeException with the status in the message
@@ -98,15 +105,26 @@
                     UnknownHostException :dns
                     ; The host resolves and nothing answers, or answers too slowly
                     SocketTimeoutException :timeout
-                    ConnectException :timeout
+                    ConnectException (if (unresolved-host? c) :dns :timeout)
+                    UnresolvedAddressException :dns
                     NoRouteToHostException :timeout
                     InterruptedIOException :timeout
                     SAXException :parse
                     FeedException :parse
+                    ; A document that declares an encoding it is not in, or that is unknown
+                    XmlReaderException :parse
+                    UnsupportedEncodingException :parse
                     (when (some->> (ex-message c) (re-find parse-message-pattern))
                       :parse))))
             (causes e))
       :unknown))
+
+(defn- cause-text
+  "The first message in the cause chain, or the class name of the root cause: the JDK
+   HTTP client raises message-less wrappers that say less than what they wrap."
+  [e]
+  (or (first (remove string/blank? (map ex-message (causes e))))
+      (.getName (class (last (causes e))))))
 
 (defn classified?
   "Has this exception already been through `feed-error`?"
@@ -124,7 +142,7 @@
      e
      (let [response (or response (response-in-chain e))
            error (or (classify-response response) (classify-exception e))
-           cause (or (ex-message e) (.getName (class e)))]
+           cause (cause-text e)]
        (ex-info (format "Fail to fetch %s (%s): %s" url (name error) cause)
                 (cond-> {:super-rss/error error
                          :url url

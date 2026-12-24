@@ -1,14 +1,18 @@
 (ns super-rss.impl.normal
-  (:require [clojure.string :as string]
+  (:require [babashka.http-client.interceptors :as interceptors]
+            [clojure.string :as string]
             [clojure.tools.logging :as log]
             [net.cgrand.enlive-html :as html]
             [remus :as remus]
+            [remus.http :as remus.http]
             [super-rss.error :as error]
             [super-rss.html :as rss.html]
             [super-rss.http :as http]
             [super-rss.util :as util])
-  (:import [java.io ByteArrayInputStream]
+  (:import [java.io ByteArrayInputStream InputStream]
            [java.net SocketTimeoutException]
+           [java.nio ByteBuffer]
+           [java.nio.charset CharacterCodingException Charset StandardCharsets]
            [java.util.concurrent ExecutionException FutureTask TimeUnit TimeoutException]))
 
 (defn- body-looks-like-rss?
@@ -95,6 +99,71 @@
         (throw (error/feed-error website-url e)))
       nil)))
 
+(defn- header-charset
+  "The charset a response's Content-Type names, or nil when there is none or the JVM does
+   not know it."
+  [response]
+  (when-let [charset (remus.http/get-charset response)]
+    (try
+      (.name (Charset/forName charset))
+      ; Both an unsupported and a malformed name
+      (catch IllegalArgumentException _ nil))))
+
+(defn- utf-8?
+  "Do these bytes decode as UTF-8? Text in a legacy encoding practically never does once
+   it holds an accent. A NUL or an ESC, which XML forbids, gives away the encodings that
+   do: UTF-16 without a BOM and ISO-2022."
+  [^bytes content]
+  (try
+    (let [text (.decode (.newDecoder StandardCharsets/UTF_8) (ByteBuffer/wrap content))]
+      (not (re-find #"[\u0000\u001b]" text)))
+    (catch CharacterCodingException _ false)))
+
+(defn- xml-content-type
+  "The Content-Type that gets `content` read in its actual encoding.
+   remus reads `text/xml` in the charset given, UTF-8 by default, whatever the document
+   declares. For `application/xml` the document wins and the charset is only a default."
+  [response content]
+  (let [charset (header-charset response)]
+    (cond
+      (utf-8? content) "text/xml"
+      (contains? #{nil "UTF-8"} charset) "application/xml"
+      (= "text/xml" (remus.http/get-content-type response)) (str "text/xml; charset=" charset)
+      :else (str "application/xml; charset=" charset))))
+
+(def ^:private read-as-xml
+  "Have remus parse any 200 body, whatever Content-Type it is served with: a feed is read,
+   anything else fails to parse. Left alone, remus rejects a feed served as `text/html`
+   and fails with a NullPointerException without a Content-Type."
+  {:name ::read-as-xml
+   :response (fn [response]
+               (if (= 200 (:status response))
+                 (let [content (.readAllBytes ^InputStream (:body response))]
+                   (-> response
+                       (assoc :body (ByteArrayInputStream. content))
+                       (assoc-in [:headers "content-type"] (xml-content-type response content))))
+                 response))})
+
+(defn- parse-url
+  "`remus/parse-url`, closing the response body whatever happens. remus throws on a
+   non-200 response without closing it, which leaves the connection open."
+  [url opts]
+  (let [body (atom nil)
+        ; The chain runs backwards on a response. This one goes first, before the body
+        ; gets wrapped for decompression, which can itself throw
+        capture-body {:name ::capture-body
+                      :response (fn [response]
+                                  (reset! body (:body response))
+                                  response)}]
+    (try
+      (remus/parse-url url (assoc opts :interceptors
+                                  ; read-as-xml goes last, on the decompressed body
+                                  (-> [read-as-xml]
+                                      (into interceptors/default-interceptors)
+                                      (conj capture-body))))
+      (finally
+        (some-> ^InputStream @body .close)))))
+
 (defn- with-deadline
   "Call `f`, giving up with a SocketTimeoutException after `timeout-ms`,
    0 meaning no limit as it does for OkHttp.
@@ -117,18 +186,6 @@
       (finally
         (.cancel task true)))))
 
-(defn- parse-rss-from-body
-  "Parse RSS feed from body string. Used as fallback when server returns
-   wrong content-type but body contains valid RSS.
-   Note: remus/parse returns flat map (not wrapped in :feed like parse-url)."
-  [body]
-  (when (body-looks-like-rss? body)
-    (let [stream (ByteArrayInputStream. (.getBytes body "UTF-8"))
-          feed (remus/parse stream)]
-      {:title (some-> (:title feed) (string/trim))
-       :description (some-> (:description feed) (string/trim))
-       :entries (:entries feed)})))
-
 (defn- status-error
   "Classify a failure `e` raised by remus, which drops the headers and body a challenge
    is recognised by. When the status leaves room for one, fetch again to look at them.
@@ -147,44 +204,16 @@
       (error/feed-error url e))))
 
 (defn fetch-rss
-  "Fetch feed, works with all RSS format.
-   Falls back to manual parsing when server returns wrong content-type."
+  "Fetch feed, works with all RSS format, whatever Content-Type it is served with."
   [url {:keys [timeout throw?] :as opts}]
   (try
     (let [{:keys [feed]} (with-deadline (or timeout 10000)
-                           #(remus/parse-url url {:insecure? true
-                                                  :headers {"User-Agent" "super-rss rss-reader"}}))]
+                           #(parse-url url {:insecure? true
+                                            :headers {"User-Agent" "super-rss rss-reader"}}))]
       {:title (some-> (:title feed) (string/trim))
        :description (some-> (:description feed) (string/trim))
        :entries (:entries feed)})
-    (catch RuntimeException e
-      (let [msg (ex-message e)]
-        ;; Check if this is a content-type error - try fallback parsing
-        (if (and msg (string/includes? msg "Non-XML response"))
-          (do
-            (log/debugf "Content-type mismatch for %s, attempting body parse" url)
-            (try
-              (let [response (http/get url {:timeout-ms (or timeout 10000)
-                                            :headers {"User-Agent" "super-rss rss-reader"}})
-                    body (:body response)]
-                (or (parse-rss-from-body body)
-                    (do
-                      (log/errorf "Fallback parse failed for %s" url)
-                      (when throw?
-                        ; A challenge or a 403 on the fallback fetch is the real story,
-                        ; not the content-type error that sent us here
-                        (throw (if (error/classify-response response)
-                                 (error/response-error url response e)
-                                 (error/feed-error url e)))))))
-              (catch Exception fetch-e
-                (log/errorf "Fallback fetch failed for %s: %s" url (ex-message fetch-e))
-                (when throw? (throw (error/feed-error url fetch-e))))))
-          (do
-            (log/errorf "Fail to fetch url %s : %s" url msg)
-            (when throw? (throw (status-error url e opts)))))))
-    ; No catch for ExceptionInfo: it extends RuntimeException, so the branch above
-    ; already has it. feed-error digs a status out of the cause chain regardless.
     (catch Exception e
       (log/errorf "Fail to fetch url %s : %s" url (ex-message e))
       (when throw?
-        (throw (error/feed-error url e))))))
+        (throw (status-error url e opts))))))

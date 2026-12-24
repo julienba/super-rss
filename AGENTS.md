@@ -65,7 +65,9 @@ Only XML sitemaps are supported — other sitemap index formats are not. `page-c
 </important>
 
 <important if="you are debugging a feed that a server serves with the wrong content type">
-`impl/normal.clj` deliberately ignores the content-type header and validates the body instead, checking for `<rss`, `<feed` or `<RDF`. Some servers return RSS as `text/html`.
+Some servers return RSS as `text/html`, or with no content type at all. `impl/normal.clj` does not reject a feed on its content type:
+- `fetch-rss` has `remus` parse every `200` as XML (see `read-as-xml`). A body that is valid UTF-8 is read as UTF-8; otherwise the encoding comes from the header or the XML declaration. A body that is not a feed fails as `:parse`.
+- `validate-rss-url` checks the body for `<rss`, `<feed` or `<RDF`.
 </important>
 
 <important if="you are adding a new fetch strategy">
