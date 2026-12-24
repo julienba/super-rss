@@ -11,8 +11,8 @@
    A dead domain and a one-off timeout are opposite situations: one should stop
    being retried, the other should be tried again tomorrow."
   (:require [clojure.string :as string])
-  (:import [com.rometools.rome.io FeedException]
-           [java.io InterruptedIOException]
+  (:import [com.rometools.rome.io FeedException XmlReaderException]
+           [java.io InterruptedIOException UnsupportedEncodingException]
            [java.net ConnectException NoRouteToHostException SocketTimeoutException UnknownHostException]
            [java.nio.channels UnresolvedAddressException]
            [org.xml.sax SAXException]))
@@ -111,6 +111,9 @@
                     InterruptedIOException :timeout
                     SAXException :parse
                     FeedException :parse
+                    ; A document that declares an encoding it is not in, or that is unknown
+                    XmlReaderException :parse
+                    UnsupportedEncodingException :parse
                     (when (some->> (ex-message c) (re-find parse-message-pattern))
                       :parse))))
             (causes e))

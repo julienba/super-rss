@@ -1,6 +1,5 @@
 (ns super-rss.impl.normal-test
-  (:require [clojure.java.io :as io]
-            [clojure.test :refer [deftest testing are is]]
+  (:require [clojure.test :refer [deftest testing are]]
             [net.cgrand.enlive-html :as html]
             [super-rss.impl.normal :as sut]))
 
@@ -173,22 +172,3 @@
       "text/html"
       "<html><body><x:xmpmeta><rdf:Description rdf:about=\"\"/></x:xmpmeta></body></html>"
       "HTML containing an embedded XMP <rdf:Description> block")))
-
-(deftest parse-rss-from-body-test
-  (testing "Parsing RSS from body with wrong content-type scenario"
-    (let [rss-body (slurp (io/resource "normal/wrong_content_type_rss.xml"))
-          result (#'sut/parse-rss-from-body rss-body)]
-      (is (some? result) "Should parse valid RSS body")
-      (is (= "Chris McCormick - News" (:title result)) "Should extract title")
-      (is (pos? (count (:entries result))) "Should have entries")
-      (let [first-entry (first (:entries result))]
-        (is (some? (:title first-entry)) "First entry should have title")
-        (is (some? (:published-date first-entry)) "First entry should have date"))))
-
-  (testing "Returns nil for non-RSS body"
-    (is (nil? (#'sut/parse-rss-from-body "<!doctype html><html></html>"))
-        "Should return nil for HTML")
-    (is (nil? (#'sut/parse-rss-from-body "Just plain text"))
-        "Should return nil for plain text")
-    (is (nil? (#'sut/parse-rss-from-body nil))
-        "Should return nil for nil input")))

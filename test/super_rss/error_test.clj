@@ -87,6 +87,9 @@
         "remus reports an xmlns-less <feed> as a plain RuntimeException (langnostic.inaimathi.ca)")
     (is (= :parse (sut/classify-exception (RuntimeException. "Non-XML response, status: 200")))))
 
+  (testing "parse, for a document whose encoding is wrong or unknown"
+    (is (= :parse (sut/classify-exception (java.io.UnsupportedEncodingException. "bogus")))))
+
   (testing "anything unrecognised still gives the caller something to dispatch on"
     (is (= :unknown (sut/classify-exception (RuntimeException. "something else entirely"))))
     (is (= :unknown (sut/classify-exception (RuntimeException.))))))
