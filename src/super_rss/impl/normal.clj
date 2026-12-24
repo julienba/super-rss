@@ -45,8 +45,7 @@
                                   :headers {"User-Agent" "super-rss rss-validator"}})]
       (if (valid-rss-response? response)
         url
-        ; A challenge or a 403 is a different answer from "this is not a feed", and this
-        ; is the only place the response map itself is in hand to tell them apart
+        ; A challenge or a 403 is a different answer from "this is not a feed"
         (let [error (error/classify-response response)]
           (log/infof "RSS URL %s does not return valid RSS (%s, content-type: %s)"
                      url (or error :not-a-feed) (get-in response [:headers "content-type"]))
@@ -106,10 +105,27 @@
        :description (some-> (:description feed) (string/trim))
        :entries (:entries feed)})))
 
+(defn- status-error
+  "Classify a failure `e` raised by remus, which drops the headers and body a challenge
+   is recognised by. When the status leaves room for one, fetch again to look at them.
+   The second response only ever upgrades the failure to a challenge: anything else it
+   says, or its own failure, must not replace what remus was told."
+  [url e {:keys [timeout]}]
+  (let [response (when (error/possible-challenge? e)
+                   (try
+                     (http/get url {:timeout-ms (or timeout 10000)
+                                    :headers {"User-Agent" "super-rss rss-reader"}})
+                     (catch Exception fetch-e
+                       (log/debugf "Classification fetch failed for %s: %s" url (ex-message fetch-e))
+                       nil)))]
+    (if (= :challenge (error/classify-response response))
+      (error/response-error url response e)
+      (error/feed-error url e))))
+
 (defn fetch-rss
   "Fetch feed, works with all RSS format.
    Falls back to manual parsing when server returns wrong content-type."
-  [url {:keys [timeout throw?]}]
+  [url {:keys [timeout throw?] :as opts}]
   (try
     (let [{:keys [feed]} (remus/parse-url url {:insecure? true
                                                :connection-timeout timeout
@@ -141,7 +157,7 @@
                 (when throw? (throw (error/feed-error url fetch-e))))))
           (do
             (log/errorf "Fail to fetch url %s : %s" url msg)
-            (when throw? (throw (error/feed-error url e)))))))
+            (when throw? (throw (status-error url e opts)))))))
     ; No catch for ExceptionInfo: it extends RuntimeException, so the branch above
     ; already has it. feed-error digs a status out of the cause chain regardless.
     (catch Exception e
