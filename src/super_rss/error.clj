@@ -111,6 +111,13 @@
             (causes e))
       :unknown))
 
+(defn- cause-text
+  "The first message in the cause chain, or the class name of the root cause: the JDK
+   HTTP client raises message-less wrappers that say less than what they wrap."
+  [e]
+  (or (first (remove string/blank? (map ex-message (causes e))))
+      (.getName (class (last (causes e))))))
+
 (defn classified?
   "Has this exception already been through `feed-error`?"
   [e]
@@ -127,7 +134,7 @@
      e
      (let [response (or response (response-in-chain e))
            error (or (classify-response response) (classify-exception e))
-           cause (or (ex-message e) (.getName (class e)))]
+           cause (cause-text e)]
        (ex-info (format "Fail to fetch %s (%s): %s" url (name error) cause)
                 (cond-> {:super-rss/error error
                          :url url

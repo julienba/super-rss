@@ -64,7 +64,11 @@
                        (.initCause (doto (ConnectException.)
                                      (.initCause (java.nio.channels.UnresolvedAddressException.)))))]
       (is (= :dns (sut/classify-exception unresolved)))
-      (is (= :dns (:super-rss/error (ex-data (sut/feed-error "https://example.com/feed" unresolved)))))))
+      (is (= {:super-rss/error :dns
+              :url "https://example.com/feed"
+              :cause "java.nio.channels.UnresolvedAddressException"}
+             (ex-data (sut/feed-error "https://example.com/feed" unresolved)))
+          "the wrappers carry no message, so the root cause is named")))
 
   (testing "timeout"
     (is (= :timeout (sut/classify-exception (SocketTimeoutException. "connect timed out"))))
