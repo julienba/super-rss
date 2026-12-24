@@ -118,6 +118,46 @@
             (normal/fetch-rss url {:timeout 2000})
             (is (true? (deref hung-up 3000 :still-open)))))))))
 
+(defn- without-content-type
+  "Call `f` with the url of a server answering `body`, encoded as `charset`, with no
+   Content-Type, and an atom counting the requests it got."
+  [^String charset ^String body f]
+  (let [requests (atom 0)
+        server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (with-open [exchange exchange]
+                          (swap! requests inc)
+                          (.sendResponseHeaders exchange 200 0)
+                          (.write (.getResponseBody exchange) (.getBytes body charset))))))
+    (.start server)
+    (try
+      (f (str "http://127.0.0.1:" (.getPort (.getAddress server)) "/feed") requests)
+      (finally
+        (.stop server 0)))))
+
+(deftest missing-content-type-test
+  (testing "a feed served without a Content-Type is parsed in the encoding it declares, in a single request"
+    (doseq [charset ["UTF-8" "ISO-8859-1"]]
+      (testing charset
+        (without-content-type
+         charset
+         (format "<?xml version=\"1.0\" encoding=\"%s\"?><rss version=\"2.0\"><channel><title>Caf\u00e9</title><link>https://example.com</link><description>d</description><item><title>A</title></item></channel></rss>" charset)
+         (fn [url requests]
+           (let [feed (normal/fetch-rss url {:throw? true})]
+             (is (= "Caf\u00e9" (:title feed)))
+             (is (= 1 (count (:entries feed))))
+             (is (= 1 @requests))))))))
+
+  (testing "anything else is still a parse failure"
+    (without-content-type
+     "UTF-8"
+     "<!doctype html><html><body><p>Tips & tricks</p></body></html>"
+     (fn [url _]
+       (let [[result] (timed #(normal/fetch-rss url {:throw? true}))]
+         (is (= :parse (:super-rss/error (ex-data result)))))))))
+
 (deftest zero-timeout-means-no-limit-test
   (testing "0 is no limit for remus as well as for OkHttp"
     (let [slow-feed (fn [] (Thread/sleep 50) :feed)]
