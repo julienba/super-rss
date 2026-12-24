@@ -24,6 +24,7 @@
                         (with-open [exchange exchange]
                           (let [path (.getPath (.getRequestURI exchange))]
                             (when (= "/stalled-headers" path) (stall))
+                            (.add (.getResponseHeaders exchange) "Content-Type" "application/xml")
                             (.sendResponseHeaders exchange 200 0)
                             (doto (.getResponseBody exchange)
                               (.write (.getBytes "hello"))
@@ -64,6 +65,27 @@
                                                                 {:timeout 300 :throw? true}))]
           (is (= :timeout (:super-rss/error (ex-data result))))
           (is (< elapsed 3000)))))))
+
+(deftest direct-fetch-honours-timeout-test
+  (testing "remus goes through its own HTTP client, which has to be bounded separately"
+    (with-server
+      (fn [base-url]
+        (doseq [path ["/stalled-headers" "/stalled-body"]]
+          (testing path
+            (let [[result elapsed] (timed #(normal/fetch-rss (str base-url path)
+                                                             {:timeout 300 :throw? true}))]
+              (is (= :timeout (:super-rss/error (ex-data result))))
+              (is (< elapsed 3000)))))))))
+
+(deftest zero-timeout-means-no-limit-test
+  (testing "0 is no limit for remus as well as for OkHttp"
+    (let [slow-feed (fn [] (Thread/sleep 50) :feed)]
+      (is (= :feed (#'normal/with-deadline 0 slow-feed)))
+      (is (instance? java.net.SocketTimeoutException
+                     (first (timed #(#'normal/with-deadline 1 slow-feed))))))
+    (with-server
+      (fn [base-url]
+        (is (= "hello" (:body (sut/get (str base-url "/ok") {:timeout-ms 0}))))))))
 
 (deftest with-timeout-test
   (let [base (OkHttpClient.)

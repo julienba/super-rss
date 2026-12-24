@@ -8,19 +8,21 @@
 
 (defn fetch
   "Fetch an url and return and enlive version of the body"
-  [url headers]
-  (when-let [html (:body (http/get url {:headers headers}))]
-    (let [data (html/html-snippet html)]
-      data)))
+  ([url headers] (fetch url headers nil))
+  ([url headers {:keys [timeout]}]
+   (when-let [html (:body (http/get url {:headers headers :timeout-ms timeout}))]
+     (let [data (html/html-snippet html)]
+       data))))
 
 (defn- body->content-tree [body root-url]
   (hickory-zipper/cleanup-anchors (hickory-zipper/string->zipper body) root-url))
 
 (defn fetch-hickory
   "Fetch an url and return and enlive version of the body"
-  [url http-headers]
-  (when-let [body (:body (http/get url {:headers http-headers}))]
-    (body->content-tree body url)))
+  ([url http-headers] (fetch-hickory url http-headers nil))
+  ([url http-headers {:keys [timeout]}]
+   (when-let [body (:body (http/get url {:headers http-headers :timeout-ms timeout}))]
+     (body->content-tree body url))))
 
 
 ; ~ Parsing ====================================================================
@@ -58,19 +60,21 @@
 
 (defn extract-simple-html-meta
   "Return the title and description of a webpage"
-  [url]
-  (let [data (fetch url {"User-Agent" "super-rss title+description-finder"})]
-    {:title       (some-> (get-page-title data) string/trim clean-title)
-     :description (some-> (get-page-description data) string/trim)}))
+  ([url] (extract-simple-html-meta url nil))
+  ([url opts]
+   (let [data (fetch url {"User-Agent" "super-rss title+description-finder"} opts)]
+     {:title       (some-> (get-page-title data) string/trim clean-title)
+      :description (some-> (get-page-description data) string/trim)})))
 
 (defn extract-html-meta
   "Return the minimal expected element for a RSS feed: title, description, published-date, link"
-  [url]
-  (let [data        (fetch url {"User-Agent" "super-rss build-rss-from-html"})
-        date        (get-page-date data)]
-    (merge (extract-simple-html-meta url)
-           {:published-date (when date (date/local-date->date date))
-            :link url})))
+  ([url] (extract-html-meta url nil))
+  ([url opts]
+   (let [data        (fetch url {"User-Agent" "super-rss build-rss-from-html"} opts)
+         date        (get-page-date data)]
+     (merge (extract-simple-html-meta url opts)
+            {:published-date (when date (date/local-date->date date))
+             :link url}))))
 
 (defn text
   "Returns the text value of a node join separated by a whitespace.

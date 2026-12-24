@@ -56,3 +56,39 @@
       (let [e (try (sut/get-feed "https://blog.alpharun.com/feed" {:method :direct-rss :throw? true} {})
                    (catch Exception e e))]
         (is (= :dns (:super-rss/error (ex-data e))))))))
+
+(def ^:private crawlable-site
+  "Bodies by path, so that every request the strategies know how to make gets made."
+  {"/" "<html><head></head><body><a href=\"/feed\">RSS</a></body></html>"
+   "/feed" "not a feed"
+   "/sitemap.xml" "<?xml version=\"1.0\"?><sitemapindex><sitemap><loc>https://example.com/posts.xml</loc></sitemap></sitemapindex>"
+   "/posts.xml" "<?xml version=\"1.0\"?><urlset><url><loc>https://example.com/blog/a-post</loc></url></urlset>"
+   "/blog/a-post" "<html><head><title>A post</title></head></html>"})
+
+(deftest timeout-reaches-every-request-test
+  (testing "the caller's :timeout is passed on by every strategy, whatever it fetches"
+    (doseq [[method paths] {:find-rss-url #{"/" "/feed"}
+                            :sitemap #{"/robots.txt" "/" "/sitemap.xml" "/posts.xml" "/blog/a-post"}
+                            :smart-links #{"/"}
+                            :flat-smart-links #{"/"}}]
+      (testing method
+        (let [requests (atom [])]
+          (with-redefs [super-rss.http/get
+                        (fn [url opts]
+                          (let [path (subs url (count "https://example.com"))
+                                body (crawlable-site path)]
+                            (swap! requests conj [path (:timeout-ms opts)])
+                            {:status (if body 200 404) :headers {} :body (or body "")}))]
+            (sut/get-feed "https://example.com/" {:method method :timeout 1234} {}))
+          (is (= paths (set (map first @requests))))
+          (is (= #{1234} (set (map second @requests)))))))))
+
+(deftest default-timeout-test
+  (testing "a missing or nil :timeout falls back to the default"
+    (doseq [opts [{} {:timeout nil}]]
+      (let [timeouts (atom [])]
+        (with-redefs [super-rss.http/get (fn [_url opts]
+                                           (swap! timeouts conj (:timeout-ms opts))
+                                           {:status 404 :headers {} :body ""})]
+          (sut/get-feed "https://example.com/" (merge {:method :smart-links} opts) {}))
+        (is (= [10000] @timeouts))))))

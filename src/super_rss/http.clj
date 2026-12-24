@@ -33,8 +33,8 @@
 
 (defn- with-timeout
   "ok-http takes timeouts on the client only and silently ignores them on a request.
-   The call timeout bounds the whole exchange, body included. The per-phase ones default
-   to 10s, so they have to follow or they would cut a longer `timeout-ms` short.
+   The call timeout bounds the whole exchange, body included, except for a DNS lookup,
+   which OkHttp cannot interrupt. The per-phase ones default to 10s, so they have to follow or they would cut a longer `timeout-ms` short.
    The derived client shares the connection pool and cache of `client`."
   ^OkHttpClient [client timeout-ms]
   (client/client client {:call-timeout timeout-ms

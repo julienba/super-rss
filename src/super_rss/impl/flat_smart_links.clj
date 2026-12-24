@@ -17,21 +17,23 @@
                     (cons x (step (rest s) (conj seen val))))))))]
     (step coll #{})))
 
-(defn flat-poor-man-rss-html [url]
-  (let [content (rss.html/fetch-hickory url {"User-Agent" "super-rss poor-man-rss"})
-        root-url (common/get-root-url url)
-        all-links (->> (smart-links/find-all-links root-url content)
-                       (remove #(= url %))
-                       (remove nil?)
-                       distinct)]
-    (->> all-links
-         (map (fn [href]
-                (let [loc (first (hs/select (hs/child (hs/and (hs/tag :a)
-                                                              (hs/attr :href #(= (util/url->absolute-url root-url %)
-                                                                                 href))))
-                                             content))]
-                  (when loc
-                    (smart-links/extract-feed-information loc)))))
-         (remove nil?)
-         (remove #(smart-links/pagination-link? (:link %) (:title %)))
-         (distinct-by :link))))
+(defn flat-poor-man-rss-html
+  ([url] (flat-poor-man-rss-html url nil))
+  ([url opts]
+   (let [content (rss.html/fetch-hickory url {"User-Agent" "super-rss poor-man-rss"} opts)
+         root-url (common/get-root-url url)
+         all-links (->> (smart-links/find-all-links root-url content)
+                        (remove #(= url %))
+                        (remove nil?)
+                        distinct)]
+     (->> all-links
+          (map (fn [href]
+                 (let [loc (first (hs/select (hs/child (hs/and (hs/tag :a)
+                                                               (hs/attr :href #(= (util/url->absolute-url root-url %)
+                                                                                  href))))
+                                              content))]
+                   (when loc
+                     (smart-links/extract-feed-information loc)))))
+          (remove nil?)
+          (remove #(smart-links/pagination-link? (:link %) (:title %)))
+          (distinct-by :link)))))
