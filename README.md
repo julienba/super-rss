@@ -11,17 +11,21 @@ This library attempts to create a feed using alternative methods such as using a
 
 Try multiple methods to create an RSS feed, from the more natural to the most "hacky"
 ```clj
-(require '[super-rss :as sr]])
+(require '[super-rss.core :as sr])
 
 (sr/get-feed "http://website.com/" {} {})
 
-; Return
-{:method [:find-rss-url "http://website.com/posts.atom"],
- :result [{:description "",
-           :updated-date #inst "2020-10-14T23:58:08.000-00:00",
-           :published-date #inst "2020-10-14T21:43:45.000-00:00",
-           :title "Bla bla",
-           :link "http://website.com/posts/blabla"}]}
+; Return, or nil when no strategy found anything
+{:params {:method :direct-rss ; what to pass next time to skip the search
+          :url "http://website.com/posts.atom"}
+ :title "My website"
+ :description "Posts about things"
+ ; Entries read from a feed carry more keys, such as :author or :contents
+ :results [{:title "Bla bla"
+            :link "http://website.com/posts/blabla"
+            :published-date #inst "2020-10-14T21:43:45.000-00:00"
+            :updated-date #inst "2020-10-14T23:58:08.000-00:00"
+            :description {:type "text/html" :mode nil :value "About bla"}}]}
 ```
 Try to create a feed from the sitemap
 ```clj
@@ -30,7 +34,7 @@ Try to create a feed from the sitemap
 
 Try to create a feed from the links on "http://website.com/posts"
 ```clj
-(sr/get-feed "http://website.com/posts" {:method :page-links} {})
+(sr/get-feed "http://website.com/posts" {:method :smart-links} {})
 ```
 
 Avoid crawling a page already ingested by passing an extra function.
