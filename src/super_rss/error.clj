@@ -71,8 +71,7 @@
   "The HTTP response an exception carries, if any.
    remus raises a non-2xx as a plain RuntimeException with the status in the message
    and nothing in ex-data, so the message is worth reading as well. No headers or body
-   come with it, which is why a challenge is only ever recognised where the response
-   map itself is in hand."
+   come with it, so a challenge cannot be recognised from it: see `possible-challenge?`."
   [e]
   (let [data (ex-data e)]
     (if (:status data)
@@ -82,6 +81,12 @@
 
 (defn- response-in-chain [e]
   (some exception-response (causes e)))
+
+(defn possible-challenge?
+  "Did `e` arrive with a status Cloudflare challenges with? The status alone does not
+   settle it: classifying the failure takes the headers or body of a response."
+  [e]
+  (contains? challenge-statuses (:status (response-in-chain e))))
 
 (defn classify-exception
   "Classify a throwable by walking its cause chain. Returns `:unknown` when nothing
