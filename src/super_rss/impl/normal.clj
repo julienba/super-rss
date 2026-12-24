@@ -97,6 +97,15 @@
         (throw (error/feed-error website-url e)))
       nil)))
 
+(def ^:private default-content-type
+  "remus fails with a NullPointerException on a response without a Content-Type. Calling
+   it XML has the body parsed: a feed is read, anything else is a parse error.
+   `application/xml` rather than `text/xml`, which would imply US-ASCII and override the
+   encoding the document declares."
+  {:name ::default-content-type
+   :response (fn [response]
+               (update response :headers #(merge {"content-type" "application/xml"} %)))})
+
 (defn- parse-url
   "`remus/parse-url`, closing the response body whatever happens. remus throws on a
    non-200 or non-XML response without closing it, which leaves the connection open."
@@ -110,7 +119,9 @@
                                   response)}]
     (try
       (remus/parse-url url (assoc opts :interceptors
-                                  (conj interceptors/default-interceptors capture-body)))
+                                  (conj interceptors/default-interceptors
+                                        default-content-type
+                                        capture-body)))
       (finally
         (some-> ^InputStream @body .close)))))
 
