@@ -31,11 +31,25 @@
   {:response-body-decoder :string
    :throw-on-error false})
 
-(defn- request [{:keys [client] :as req}]
-  (let [client (or client @default-client)
+(defn- with-timeout
+  "ok-http takes timeouts on the client only and silently ignores them on a request.
+   The call timeout bounds the whole exchange, body included. The per-phase ones default
+   to 10s, so they have to follow or they would cut a longer `timeout-ms` short.
+   The derived client shares the connection pool and cache of `client`."
+  ^OkHttpClient [client timeout-ms]
+  (client/client client {:call-timeout timeout-ms
+                         :connect-timeout timeout-ms
+                         :read-timeout timeout-ms
+                         :write-timeout timeout-ms}))
+
+(defn- request
+  "`:timeout-ms` bounds the whole request; without it the client's own timeouts apply."
+  [{:keys [client timeout-ms] :as req}]
+  (let [client (cond-> (or client @default-client)
+                 timeout-ms (with-timeout timeout-ms))
         req (merge default-opts
                    req)]
-    (client/request client (dissoc req :client))))
+    (client/request client (dissoc req :client :timeout-ms))))
 
 (defn get
   "Convenience wrapper for `request` with method `:get`"
