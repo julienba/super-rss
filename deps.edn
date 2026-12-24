@@ -7,8 +7,8 @@
         enlive/enlive {:mvn/version "1.1.6"
                        :exclusions [org.jsoup/jsoup]}
         remus/remus {:mvn/version "0.2.6"}
-        ; Used by remus: keep to the version it depends on
-        org.babashka/http-client {:mvn/version "0.4.22"}
+        ; Also the client remus fetches with, so this version overrides the one it asks for
+        org.babashka/http-client {:mvn/version "0.4.27"}
         org.clj-commons/hickory {:mvn/version "0.7.8"}
         com.exoscale/ok-http {:mvn/version "1.0.0-alpha32"}}
  :aliases {:dev {:extra-paths ["dev-resources"]
