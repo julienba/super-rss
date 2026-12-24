@@ -339,7 +339,7 @@
 (deftest fetch-sitemap-non-xml-test
   (testing "HTML served at a sitemap path yields nothing instead of throwing"
     (are [body description] (nil? (with-redefs [super-rss.http/get (responding 200 body)]
-                                    (#'sut/fetch-sitemap "https://example.com/sitemap.xml")))
+                                    (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {})))
       wp-rocket-html "WP Rocket page with an unquoted data-rocket-prefetch attribute"
       bare-ampersand-html "HTML page containing a bare &"
       "<!doctype html><html><head><meta charset=\"utf-8\"></head></html>" "HTML with an unterminated <meta>"
@@ -348,32 +348,32 @@
 
   (testing "a body that opens like XML but is malformed yields nothing instead of throwing"
     (is (nil? (with-redefs [super-rss.http/get (responding 200 "<?xml version=\"1.0\"?><urlset><url><loc>oops")]
-                (#'sut/fetch-sitemap "https://example.com/sitemap.xml")))))
+                (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {})))))
 
   (testing "a well-formed sitemap still parses, newest first"
     (let [result (with-redefs [super-rss.http/get (responding 200 valid-sitemap)]
-                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml"))]
+                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))]
       (is (= ["https://example.com/blog/second" "https://example.com/blog/first"]
              (map :url result)))
       (is (= (instant/read-instant-date "2026-03-04") (:lastmod (first result))))))
 
   (testing "a non-200 yields nothing"
     (is (nil? (with-redefs [super-rss.http/get (responding 404 valid-sitemap)]
-                (#'sut/fetch-sitemap "https://example.com/sitemap.xml"))))))
+                (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))))))
 
 (deftest find-sitemap-url-fallback-test
   (testing "the /sitemap.xml fallback is not accepted when the body is not XML"
     (with-redefs [super-rss.robots-txt/get-robots-txt (constantly nil)
                   super-rss.html/fetch (constantly nil)
                   super-rss.http/get (responding 200 wp-rocket-html)]
-      (is (nil? (#'sut/find-sitemap-url "https://example.com")))))
+      (is (nil? (#'sut/find-sitemap-url "https://example.com" {})))))
 
   (testing "the /sitemap.xml fallback is accepted when the body is XML"
     (with-redefs [super-rss.robots-txt/get-robots-txt (constantly nil)
                   super-rss.html/fetch (constantly nil)
                   super-rss.http/get (responding 200 valid-sitemap)]
       (is (= "https://example.com/sitemap.xml"
-             (#'sut/find-sitemap-url "https://example.com"))))))
+             (#'sut/find-sitemap-url "https://example.com" {}))))))
 
 (deftest fetch-sitemap-loc-less-entry-test
   (testing "a <url> with no <loc> is dropped rather than left to NPE downstream"
@@ -383,7 +383,7 @@
                     "  <url><loc>https://example.com/blog/first</loc></url>"
                     "</urlset>")
           result (with-redefs [super-rss.http/get (responding 200 body)]
-                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml"))]
+                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))]
       (is (= ["https://example.com/blog/first"] (map :url result)))))
 
   (testing "the sitemap index walk survives a loc-less entry"
@@ -391,7 +391,7 @@
                      "<sitemap><lastmod>2026-01-02</lastmod></sitemap>"
                      "</sitemapindex>")]
       (is (empty? (with-redefs [super-rss.http/get (responding 200 index)]
-                    (#'sut/sitemap-url->sitemap-contents "https://example.com/sitemap.xml")))))))
+                    (#'sut/sitemap-url->sitemap-contents "https://example.com/sitemap.xml" {})))))))
 
 (deftest body-looks-like-xml?-test
   (testing "accepted openings"

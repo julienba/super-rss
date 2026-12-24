@@ -28,13 +28,13 @@
        :params {:method :direct-rss
                 :url feed-url}})))
 
-(defmethod fetch :smart-links [_ url _]
-  {:data (impl.smart-links/poor-man-rss-html url)
+(defmethod fetch :smart-links [_ url opts]
+  {:data (impl.smart-links/poor-man-rss-html url opts)
    :params {:method :smart-links
             :url url}})
 
-(defmethod fetch :flat-smart-links [_ url _]
-  {:data (impl.flat-smart-links/flat-poor-man-rss-html url)
+(defmethod fetch :flat-smart-links [_ url opts]
+  {:data (impl.flat-smart-links/flat-poor-man-rss-html url opts)
    :params {:method :flat-smart-links
             :url url}})
 
@@ -52,7 +52,8 @@
    `method:` when you know which method to use to get a feed
    `method-options:` list of strategies, tried in order until one returns entries
    `throw?:` raise when no strategy produced a feed and at least one failed (default false)
-   `timeout:` HTTP timeout in ms (default 10000)
+   `timeout:` limit in ms on each HTTP request, body included (default 10000, 0 for no
+   limit). A strategy may send several, so a whole run can take longer
 
    A strategy that throws is skipped so the next one still gets its turn: a failing
    strategy is expected, that is what the cascade is for. When every strategy failed and
@@ -65,8 +66,7 @@
   [url
    {:keys [method method-options throw? timeout]
     :or {method-options [:find-rss-url :sitemap :smart-links :flat-smart-links]
-         throw? false
-         timeout 10000}}
+         throw? false}}
    {:keys [_already-ingest?] :as handler-fns}]
   (letfn [(build-result [result]
             {:params (:params result)
@@ -78,7 +78,7 @@
             (try
               (when-let [result (fetch method url {:handlers handler-fns
                                                    :throw? throw?
-                                                   :timeout timeout})]
+                                                   :timeout (or timeout 10000)})]
                 (when-not (empty? (:data result))
                   (log/infof "Fetch %s using method %s" url method)
                   {:result (build-result result)}))

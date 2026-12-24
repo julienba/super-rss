@@ -7,7 +7,9 @@
             [super-rss.html :as rss.html]
             [super-rss.http :as http]
             [super-rss.util :as util])
-  (:import [java.io ByteArrayInputStream]))
+  (:import [java.io ByteArrayInputStream]
+           [java.net SocketTimeoutException]
+           [java.util.concurrent ExecutionException FutureTask TimeUnit TimeoutException]))
 
 (defn- body-looks-like-rss?
   "Check if body content clearly looks like an RSS/Atom/RDF feed.
@@ -81,9 +83,9 @@
 (defn find-feed-url
   "Find and validate RSS feed URL from a website.
    Returns the absolute feed URL if valid, nil otherwise."
-  [website-url {:keys [_timeout throw?] :as opts}]
+  [website-url {:keys [throw?] :as opts}]
   (try
-    (let [content (rss.html/fetch website-url {"User-Agent" "super-rss rss-reader"})]
+    (let [content (rss.html/fetch website-url {"User-Agent" "super-rss rss-reader"} opts)]
       (when-let [feed-url (find-feed-url' website-url content)]
         (let [absolute-url (feed-url->absolute-feed-url website-url feed-url)]
           (validate-rss-url absolute-url opts))))
@@ -92,6 +94,28 @@
       (when throw?
         (throw (error/feed-error website-url e)))
       nil)))
+
+(defn- with-deadline
+  "Call `f`, giving up with a SocketTimeoutException after `timeout-ms`,
+   0 meaning no limit as it does for OkHttp.
+   The HTTP client under remus can only bound the wait for the headers, so a feed that
+   stalls halfway through its body has to be interrupted from outside. The thread is a
+   daemon so that an abandoned fetch cannot keep the JVM alive."
+  [timeout-ms f]
+  (let [task (FutureTask. ^Callable f)]
+    (doto (Thread. task "super-rss-fetch")
+      (.setDaemon true)
+      (.start))
+    (try
+      (if (zero? timeout-ms)
+        (.get task)
+        (.get task timeout-ms TimeUnit/MILLISECONDS))
+      (catch ExecutionException e
+        (throw (ex-cause e)))
+      (catch TimeoutException _
+        (throw (SocketTimeoutException. (format "No complete feed after %s ms" timeout-ms))))
+      (finally
+        (.cancel task true)))))
 
 (defn- parse-rss-from-body
   "Parse RSS feed from body string. Used as fallback when server returns
@@ -127,9 +151,9 @@
    Falls back to manual parsing when server returns wrong content-type."
   [url {:keys [timeout throw?] :as opts}]
   (try
-    (let [{:keys [feed]} (remus/parse-url url {:insecure? true
-                                               :connection-timeout timeout
-                                               :headers {"User-Agent" "super-rss rss-reader"}})]
+    (let [{:keys [feed]} (with-deadline (or timeout 10000)
+                           #(remus/parse-url url {:insecure? true
+                                                  :headers {"User-Agent" "super-rss rss-reader"}}))]
       {:title (some-> (:title feed) (string/trim))
        :description (some-> (:description feed) (string/trim))
        :entries (:entries feed)})
