@@ -99,9 +99,9 @@
 
 (def ^:private default-content-type
   "remus fails with a NullPointerException on a response without a Content-Type. Calling
-   it XML has the body parsed: a feed is read, anything else is a parse error.
-   `application/xml` rather than `text/xml`, which would imply US-ASCII and override the
-   encoding the document declares."
+   it XML has the body parsed: a feed is read, anything else fails to parse.
+   `application/xml` rather than `text/xml`, for which the reader ignores the encoding
+   the document declares."
   {:name ::default-content-type
    :response (fn [response]
                (update response :headers #(merge {"content-type" "application/xml"} %)))})
