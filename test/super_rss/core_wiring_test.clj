@@ -92,3 +92,12 @@
                                            {:status 404 :headers {} :body ""})]
           (sut/get-feed "https://example.com/" (merge {:method :smart-links} opts) {}))
         (is (= [10000] @timeouts))))))
+
+(deftest dead-domain-is-classified-test
+  (testing "what the real HTTP clients raise for a domain that does not resolve"
+    ; .invalid is reserved (RFC 2606) and never resolves, with or without a network
+    (doseq [method [:direct-rss :find-rss-url]]
+      (testing method
+        (let [e (try (sut/get-feed "https://super-rss.invalid/feed" {:method method :throw? true} {})
+                     (catch Exception e e))]
+          (is (= :dns (:super-rss/error (ex-data e)))))))))

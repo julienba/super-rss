@@ -59,6 +59,13 @@
     (is (= :dns (sut/classify-exception (ex-info "wrapped" {} (UnknownHostException. "blog.sqreen.com"))))
         "SERVFAIL, reached through a cause chain"))
 
+  (testing "dns, the way the JDK HTTP client under remus reports it"
+    (let [unresolved (doto (ConnectException.)
+                       (.initCause (doto (ConnectException.)
+                                     (.initCause (java.nio.channels.UnresolvedAddressException.)))))]
+      (is (= :dns (sut/classify-exception unresolved)))
+      (is (= :dns (:super-rss/error (ex-data (sut/feed-error "https://example.com/feed" unresolved)))))))
+
   (testing "timeout"
     (is (= :timeout (sut/classify-exception (SocketTimeoutException. "connect timed out"))))
     (is (= :timeout (sut/classify-exception (ConnectException. "Connection timed out")))
