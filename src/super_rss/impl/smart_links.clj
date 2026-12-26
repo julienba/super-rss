@@ -61,17 +61,12 @@
           ;; Remove common category/navigation patterns (only specific ones)
           (string/replace #"\s*[-→]\s*[-→]\s*(Product|Insight|Blog|News|Articles)$" "") ; " - → - Product" or " - → - Insight"
           (string/replace #"\s*→\s*(Product|Insight|Blog|News|Articles)$" "") ; " → Product" or " → Insight"
-          ;; Remove date and author patterns (more comprehensive)
-          (string/replace #"\s*[-–]\s*\d{1,2}\s+[A-Za-z]{3,4}\s+\d{4}\s*[-–]\s*[A-Za-z\s]+$" "") ; " - 13 Jan 2022 - Bernard Labno"
-          (string/replace #"\s*\d{1,2}\s+[A-Za-z]{3,4}\s+\d{4}\s+[A-Za-z\s]+$" "") ; "13 Jan 2022 Bernard Labno"
-          (string/replace #"\s*\d{1,2}\s+[A-Za-z]{3,4}\s+\d{4}$" "") ; "13 Jan 2022"
-          ;; Remove author patterns that might be concatenated
-          (string/replace #"\s+[A-Za-z\s]+\s+\d{1,2}\s+[A-Za-z]{3,4}\s+\d{4}$" "") ; "Author Name 13 Jan 2022"
-          (string/replace #"\s+\d{1,2}\s+[A-Za-z]{3,4}\s+\d{4}\s+[A-Za-z\s]+$" "") ; "13 Jan 2022 Author Name"
+          ;; Remove leading/trailing dates (and optional trailing author after a date)
+          date/strip-edge-dates
           ;; Remove common navigation text
-          (string/replace #"\s*Read more\s*$" "")
-          (string/replace #"\s*Continue reading\s*$" "")
-          (string/replace #"\s*Learn more\s*$" "")
+          (string/replace #"(?i)\s*Read more\s*$" "")
+          (string/replace #"(?i)\s*Continue reading\s*$" "")
+          (string/replace #"(?i)\s*Learn more\s*$" "")
           ;; Remove common blog navigation patterns (only at the end)
           (string/replace #"\s*[-–]\s*Blog\s*$" "")
           (string/replace #"\s*[-–]\s*News\s*$" "")
@@ -118,22 +113,30 @@
     1
     0))
 
+(def ^:private heading-selector
+  #{[:h1] [:h2] [:h3] [:h4] [:h5]})
+
+(def ^:private ignored-title-tags
+  #{:time :script :style :svg :noscript})
+
+(def ^:private inline-text-tags
+  #{:em :strong :b :i :u :code :mark :small :sub :sup :abbr :cite :q :wbr})
+
 (defn- find-title-in-anchor
   "Look for title elements (h1, h2, h3, h4, h5) within the anchor"
   [anchor]
-  (->> (html/select anchor [:h1 :h2 :h3 :h4 :h5])
-       (map html/text)
-       (map string/trim)
-       (remove string/blank?)
-       first))
+  (when anchor
+    (->> (html/select anchor heading-selector)
+         (map html/text)
+         (map string/trim)
+         (remove string/blank?)
+         first)))
 
-(defn- find-title-near-anchor
-  "Look for title elements that are siblings or children of the anchor's parent"
-  [anchor]
-  (let [anchor-parent (when anchor (-> anchor :content first))
-        siblings (when anchor-parent (html/select anchor-parent [:h1 :h2 :h3 :h4 :h5]))
-        children (html/select anchor [:h1 :h2 :h3 :h4 :h5])]
-    (->> (concat siblings children)
+(defn- find-title-in-node
+  "Look for title elements (h1, h2, h3, h4, h5) within the post container"
+  [post-node]
+  (when post-node
+    (->> (html/select post-node heading-selector)
          (map html/text)
          (map string/trim)
          (remove string/blank?)
@@ -157,6 +160,94 @@
             string/trim
             (as-> s (when-not (string/blank? s) s)))))))
 
+(defn- direct-non-blank-text? [node]
+  (some #(and (string? %) (not (string/blank? %))) (:content node)))
+
+(defn- node-text
+  "Extract text from a node, skipping non-title tags such as <time>."
+  [node]
+  (cond
+    (string? node) node
+    (and (map? node) (ignored-title-tags (:tag node))) ""
+    (map? node)
+    (let [children (:content node)]
+      (if (some #(and (map? %) (not (inline-text-tags (:tag %)))) children)
+        (string/join " " (map node-text children))
+        (apply str (map node-text children))))
+    :else ""))
+
+(defn- collect-anchor-candidates
+  "Collect candidate {:tag :text} blocks inside an anchor, skipping <time> and other ignored tags."
+  [node]
+  (cond
+    (not (map? node)) []
+    (ignored-title-tags (:tag node)) []
+    :else
+    (let [children (:content node)
+          non-ignored-elements (->> children
+                                    (filter map?)
+                                    (remove #(ignored-title-tags (:tag %))))
+          has-structural-children? (some #(not (inline-text-tags (:tag %))) non-ignored-elements)]
+      (if (and has-structural-children? (not (direct-non-blank-text? node)))
+        (mapcat collect-anchor-candidates non-ignored-elements)
+        (let [txt (some-> (node-text node)
+                          string/trim
+                          (string/replace #"\s+" " "))]
+          (if (string/blank? txt)
+            []
+            [{:tag (:tag node) :text txt}]))))))
+
+(defn- text->words [s]
+  (if (string? s)
+    (->> (re-seq #"[\p{L}\p{N}]+" (string/lower-case s))
+         (filter #(>= (count %) 2))
+         set)
+    #{}))
+
+(defn- strip-description
+  "Remove a duplicated trailing description from title when title is strictly longer."
+  [title description]
+  (if (and (string? title)
+           (string? description)
+           (not (string/blank? description))
+           (> (count title) (count description))
+           (string/ends-with? title description))
+    (let [trimmed (-> (subs title 0 (- (count title) (count description)))
+                      (string/replace #"[\s\-–—:|·•]+$" "")
+                      string/trim)]
+      (if (string/blank? trimmed) title trimmed))
+    title))
+
+(defn- pick-best-candidate [candidates link]
+  (let [non-p (remove #(= :p (:tag %)) candidates)
+        pool (if (seq non-p) non-p candidates)]
+    (if (= 1 (count pool))
+      (:text (first pool))
+      (let [slug-words (text->words (extract-title-from-url link))
+            scored (map-indexed (fn [idx c]
+                                  (let [overlap (count (clojure.set/intersection slug-words
+                                                                                 (text->words (:text c))))]
+                                    (assoc c :idx idx :overlap overlap)))
+                                pool)
+            best-overlap (apply max (map :overlap scored))]
+        (if (pos? best-overlap)
+          (:text (first (filter #(= best-overlap (:overlap %)) scored)))
+          (or (:text (first (filter #(> (count (string/split (:text %) #"\s+")) 1) pool)))
+              (:text (first pool))))))))
+
+(defn- extract-anchor-title
+  "Extract a clean title from an anchor's child elements, ignoring dates, <time>, and duplicated descriptions."
+  [anchor link description]
+  (when anchor
+    (let [candidates (->> (collect-anchor-candidates anchor)
+                          (keep (fn [{:keys [tag text]}]
+                                  (when-let [cleaned (-> text
+                                                         (strip-description description)
+                                                         clean-title)]
+                                    {:tag tag :text cleaned}))))]
+      (when (seq candidates)
+        (pick-best-candidate candidates link)))))
+
 (defn extract-feed-information [post-node]
   (let [anchors (->> (html/select post-node [:a])
                      (remove #(> min-length-anchor-href (count (get-in % [:attrs :href] ""))))
@@ -168,22 +259,23 @@
                            (sort comp-content-length)
                            last))
         link (-> main-anchor :attrs :href)
-        content-title (-> main-anchor rss.html/text)
         anchor-title (find-title-in-anchor main-anchor)
-        nearby-title (find-title-near-anchor main-anchor)
+        nearby-title (find-title-in-node post-node)
         extra-content (search-for-extra-content post-node)
+        description (clean-string (:description extra-content))
+        description-candidate (or description (clean-string (:title extra-content)))
+        structured-anchor-title (extract-anchor-title main-anchor link description-candidate)
         url-title (extract-title-from-url link)
         final-title (or (clean-title anchor-title)
                         (clean-title nearby-title)
-                        (if (string/blank? content-title)
-                          (clean-title (:title extra-content))
-                          (clean-title content-title))
+                        structured-anchor-title
+                        (clean-title (:title extra-content))
                         url-title)]
     (when-not (string/blank? link)
       (when-not (pagination-link? link final-title)
         {:link link
          :title final-title
-         :description (clean-string (:description extra-content))
+         :description description
          :published-date (when (:date extra-content)
                            (date/local-date->date (:date extra-content)))}))))
 
