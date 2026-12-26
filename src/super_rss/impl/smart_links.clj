@@ -53,17 +53,20 @@
 (def ^:private cta-phrases
   "(?:read more|continue reading|learn more)")
 
+(def ^:private cta-trailing
+  "(?:\\s*+(?:→|»|>{1,2}|\\.{3}|…))?")
+
 (def ^:private standalone-cta-re
-  (re-pattern (str "(?i)^" cta-phrases "$")))
+  (re-pattern (str "(?i)^" cta-phrases cta-trailing "$")))
 
 (def ^:private separated-cta-re
-  (re-pattern (str "(?i)\\s*[-–—|·•→]+\\s*" cta-phrases "$")))
+  (re-pattern (str "(?i)(?<![\\s\\-–—|·•→])\\s*+[-–—|·•→]++\\s*+" cta-phrases cta-trailing "$")))
 
 (def ^:private punctuated-cta-re
-  (re-pattern (str "(?i)(?<=[.!?])\\s+" cta-phrases "$")))
+  (re-pattern (str "(?i)(?<=[.!?])\\s++" cta-phrases cta-trailing "$")))
 
 (def ^:private capitalized-cta-re
-  #"\s+(?:Read more|READ MORE|Continue reading|CONTINUE READING|Learn more|LEARN MORE)$")
+  (re-pattern (str "(?<!\\s)\\s++(?:Read [Mm]ore|READ MORE|Continue [Rr]eading|CONTINUE READING|Learn [Mm]ore|LEARN MORE)" cta-trailing "$")))
 
 (defn- strip-cta-suffix [s]
   (-> s
@@ -83,15 +86,17 @@
           ;; Remove common category/navigation patterns (only specific ones)
           (string/replace #"\s*[-→]\s*[-→]\s*(Product|Insight|Blog|News|Articles)$" "") ; " - → - Product" or " - → - Insight"
           (string/replace #"\s*→\s*(Product|Insight|Blog|News|Articles)$" "") ; " → Product" or " → Insight"
-          ;; Remove leading/trailing dates (and optional trailing author after a date)
-          date/strip-edge-dates
-          ;; Remove common navigation text
-          strip-cta-suffix
           ;; Remove common blog navigation patterns (only at the end)
           (string/replace #"\s*[-–]\s*Blog\s*$" "")
           (string/replace #"\s*[-–]\s*News\s*$" "")
           (string/replace #"\s*[-–]\s*Articles\s*$" "")
           (string/replace #"\s*[-–]\s*Insights\s*$" "")
+          ;; Remove common navigation text before edge-date stripping so dates before a CTA are exposed
+          strip-cta-suffix
+          ;; Remove leading/trailing dates (and optional trailing author after a date)
+          date/strip-edge-dates
+          ;; Strip CTA again in case edge-date removal exposed a trailing/standalone CTA
+          strip-cta-suffix
           ;; Clean up any remaining extra whitespace
           string/trim
           ;; Don't return empty strings
@@ -126,9 +131,6 @@
                                last))]
     {:title (clean-string raw-title)
      :description (clean-string raw-description)
-     :description-candidate (some-> (or raw-description raw-title)
-                                    (string/replace #"\s+" " ")
-                                    string/trim)
      :date date}))
 
 (defn- comp-content-length
@@ -154,6 +156,7 @@
   [url]
   (when url
     (let [path (-> url
+                   (string/replace #"(?s)[?#].*$" "")
                    (string/replace #"^https?://[^/]+" "")
                    (string/replace #"^/" "")
                    (string/replace #"/$" ""))
@@ -177,7 +180,8 @@
     (string? node) node
     (and (map? node) (ignored-title-tags (:tag node))) ""
     (map? node)
-    (let [children (:content node)]
+    (let [children (remove #(and (map? %) (ignored-title-tags (:tag %)))
+                           (:content node))]
       (if (some #(and (map? %) (not (inline-text-tags (:tag %)))) children)
         (string/join " " (map node-text children))
         (apply str (map node-text children))))
@@ -189,6 +193,13 @@
   (cond
     (not (map? node)) []
     (ignored-title-tags (:tag node)) []
+    (= :p (:tag node))
+    (let [txt (some-> (node-text node)
+                      string/trim
+                      (string/replace #"\s+" " "))]
+      (if (string/blank? txt)
+        []
+        [{:tag :p :text txt}]))
     :else
     (let [children (:content node)
           non-ignored-elements (->> children
@@ -204,12 +215,43 @@
             []
             [{:tag (:tag node) :text txt}]))))))
 
+(defn- collect-sibling-descriptions
+  "Collect whitespace-normalized <p> text blocks in post-node outside main-anchor."
+  [node anchor]
+  (cond
+    (not (map? node)) []
+    (= node anchor) []
+    (ignored-title-tags (:tag node)) []
+    (= :p (:tag node))
+    (let [txt (some-> (node-text node)
+                      string/trim
+                      (string/replace #"\s+" " "))]
+      (if (and (not (string/blank? txt))
+               (< min-length-anchor-content (count txt)))
+        [txt]
+        []))
+    :else
+    (mapcat #(collect-sibling-descriptions % anchor) (:content node))))
+
 (defn- text->words [s]
   (if (string? s)
     (->> (re-seq #"[\p{L}\p{N}]+" (string/lower-case s))
          (filter #(>= (count %) 2))
          set)
     #{}))
+
+(def ^:private trailing-separator-chars
+  #{\- \– \— \: \| \· \•})
+
+(defn- trim-trailing-separators [^String s]
+  (loop [i (count s)]
+    (if (pos? i)
+      (let [ch (.charAt s (dec i))]
+        (if (or (Character/isWhitespace ch)
+                (trailing-separator-chars ch))
+          (recur (dec i))
+          (subs s 0 i)))
+      "")))
 
 (defn- strip-description
   "Remove a duplicated trailing description from title when title is strictly longer
@@ -225,31 +267,82 @@
             boundary-char (subs title (dec prefix-end) prefix-end)]
         (if (re-matches #"[\s–—:|·•]" boundary-char)
           (let [trimmed (-> (subs title 0 prefix-end)
-                            (string/replace #"[\s\-–—:|·•]+$" "")
+                            trim-trailing-separators
                             string/trim)]
             (if (string/blank? trimmed) title trimmed))
           title))
       title)))
+
+(defn- strip-descriptions [title descriptions]
+  (reduce strip-description title (sort-by (comp - count) descriptions)))
+
+(defn- jaccard-similarity [words-a words-b]
+  (let [union-size (count (clojure.set/union words-a words-b))]
+    (if (pos? union-size)
+      (/ (count (clojure.set/intersection words-a words-b))
+         union-size)
+      0)))
+
+(defn- word-count [s]
+  (count (string/split (string/trim s) #"\s+")))
+
+(defn- split-span-title
+  "If all candidates are sibling :span elements and each contributes unique slug words,
+   rejoin them as a single split title."
+  [pool slug-words]
+  (when (and (> (count pool) 1)
+             (seq slug-words)
+             (every? #(= :span (:tag %)) pool))
+    (let [matched-sets (mapv #(clojure.set/intersection slug-words (text->words (:text %))) pool)]
+      (when (every? (fn [idx]
+                      (let [mine (nth matched-sets idx)
+                            others (apply clojure.set/union
+                                          (keep-indexed #(when (not= %1 idx) %2) matched-sets))]
+                        (seq (clojure.set/difference mine others))))
+                    (range (count pool)))
+        (clean-title (string/join " " (map :text pool)))))))
+
+(defn- candidate-rank-key [slug-words idx {:keys [text]}]
+  (let [words (text->words text)
+        overlap (count (clojure.set/intersection slug-words words))
+        wc (word-count text)
+        jaccard (jaccard-similarity slug-words words)]
+    [(pos? overlap)
+     (> wc 1)
+     (<= wc 15)
+     overlap
+     jaccard
+     (- idx)]))
+
+(defn- heading-rank-key [slug-words idx {:keys [tag text]}]
+  (let [words (text->words text)
+        overlap (count (clojure.set/intersection slug-words words))
+        wc (word-count text)
+        jaccard (jaccard-similarity slug-words words)]
+    [(pos? overlap)
+     (and (pos? overlap) (> wc 1))
+     overlap
+     (- (heading-rank tag))
+     (> wc 1)
+     jaccard
+     (- idx)]))
 
 (defn- pick-best-candidate [candidates link]
   (let [non-p (remove #(= :p (:tag %)) candidates)
         pool (if (seq non-p) non-p candidates)]
     (if (= 1 (count pool))
       (:text (first pool))
-      (let [slug-words (text->words (extract-title-from-url link))
-            scored (map-indexed (fn [idx c]
-                                  (let [overlap (count (clojure.set/intersection slug-words
-                                                                                 (text->words (:text c))))]
-                                    (assoc c :idx idx :overlap overlap)))
-                                pool)
-            best-overlap (apply max (map :overlap scored))]
-        (if (pos? best-overlap)
-          (:text (first (filter #(= best-overlap (:overlap %)) scored)))
-          (or (:text (first (filter #(> (count (string/split (:text %) #"\s+")) 1) pool)))
-              (:text (first pool))))))))
+      (let [slug-words (text->words (extract-title-from-url link))]
+        (or (split-span-title pool slug-words)
+            (->> pool
+                 (map-indexed (fn [idx c] {:key (candidate-rank-key slug-words idx c)
+                                           :text (:text c)}))
+                 (sort-by :key #(compare %2 %1))
+                 first
+                 :text))))))
 
 (defn- find-heading
-  "Look for the best cleaned heading (h1-h6) within node, preferring higher rank and URL slug match."
+  "Look for the best cleaned heading (h1-h6) within node, preferring URL slug coverage, multi-word headings, and higher heading rank."
   [node link]
   (when node
     (let [candidates (->> (html/select node heading-selector)
@@ -257,26 +350,32 @@
                                   (when-let [cleaned (some-> h node-text clean-title)]
                                     {:tag (:tag h) :text cleaned}))))]
       (when (seq candidates)
-        (let [best-rank (apply min (map #(heading-rank (:tag %)) candidates))
-              top-headings (filter #(= best-rank (heading-rank (:tag %))) candidates)]
-          (pick-best-candidate top-headings link))))))
+        (if (= 1 (count candidates))
+          (:text (first candidates))
+          (let [slug-words (text->words (extract-title-from-url link))]
+            (->> candidates
+                 (map-indexed (fn [idx c] {:key (heading-rank-key slug-words idx c)
+                                           :text (:text c)}))
+                 (sort-by :key #(compare %2 %1))
+                 first
+                 :text)))))))
 
-(defn- clean-candidate-text [text description]
+(defn- clean-candidate-text [text descriptions]
   (when-let [cleaned (-> text
-                         (strip-description description)
+                         (strip-descriptions descriptions)
                          clean-title)]
-    (let [without-desc (strip-description cleaned description)]
+    (let [without-desc (strip-descriptions cleaned descriptions)]
       (if (= without-desc cleaned)
         cleaned
         (clean-title without-desc)))))
 
 (defn- extract-anchor-title
   "Extract a clean title from an anchor's child elements, ignoring dates, <time>, and duplicated descriptions."
-  [anchor link description]
+  [anchor link descriptions]
   (when anchor
     (let [candidates (->> (collect-anchor-candidates anchor)
                           (keep (fn [{:keys [tag text]}]
-                                  (when-let [cleaned (clean-candidate-text text description)]
+                                  (when-let [cleaned (clean-candidate-text text descriptions)]
                                     {:tag tag :text cleaned}))))]
       (when (seq candidates)
         (pick-best-candidate candidates link)))))
@@ -292,17 +391,14 @@
                            (sort comp-content-length)
                            last))
         link (-> main-anchor :attrs :href)
-        anchor-title (find-heading main-anchor link)
-        nearby-title (find-heading post-node link)
         extra-content (search-for-extra-content post-node)
         description (:description extra-content)
-        structured-anchor-title (extract-anchor-title main-anchor link (:description-candidate extra-content))
-        url-title (extract-title-from-url link)
-        final-title (or anchor-title
-                        nearby-title
-                        structured-anchor-title
+        sibling-descriptions (collect-sibling-descriptions post-node main-anchor)
+        final-title (or (find-heading main-anchor link)
+                        (extract-anchor-title main-anchor link sibling-descriptions)
+                        (find-heading post-node link)
                         (clean-title (:title extra-content))
-                        url-title)]
+                        (extract-title-from-url link))]
     (when-not (string/blank? link)
       (when-not (pagination-link? link final-title)
         {:link link

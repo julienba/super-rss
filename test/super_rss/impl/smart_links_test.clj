@@ -380,7 +380,27 @@
           entry (sut/extract-feed-information node)]
       (is (= "Introducing super-microservices architecture" (:title entry)))))
 
-  (testing "skips date-only heading and prefers higher-rank heading over category eyebrow"
+  (testing "prefers anchor text over sibling category or author headings"
+    (let [category-node (snippet->post-node
+                         "<li>
+                            <h4>Engineering</h4>
+                            <a href=\"/blog/scaling-our-queues\">Scaling our queues</a>
+                          </li>")
+          author-node (snippet->post-node
+                       "<li>
+                          <a href=\"/blog/scaling-our-queues\">Scaling our queues</a>
+                          <h5>Jane Doe</h5>
+                        </li>")
+          h6-author-node (snippet->post-node
+                          "<li>
+                             <a href=\"/blog/scaling-our-queues\">Scaling our queues</a>
+                             <h6>Jane Doe</h6>
+                           </li>")]
+      (is (= "Scaling our queues" (:title (sut/extract-feed-information category-node))))
+      (is (= "Scaling our queues" (:title (sut/extract-feed-information author-node))))
+      (is (= "Scaling our queues" (:title (sut/extract-feed-information h6-author-node))))))
+
+  (testing "skips date-only heading, prefers slug-matching heading, and tie-breaks by heading rank"
     (let [date-heading-node (snippet->post-node
                              "<article>
                                 <h5>November 12, 2026</h5>
@@ -392,6 +412,18 @@
                            <h5>Category</h5>
                            <h2><a href=\"/blog/scaling-distributed-queues\">Scaling Distributed Queues</a></h2>
                          </article>")
+          higher-rank-category-node (snippet->post-node
+                                     "<article>
+                                        <h3>Engineering</h3>
+                                        <h4>Scaling our queues</h4>
+                                        <a href=\"/blog/scaling-our-queues\">Read more</a>
+                                      </article>")
+          rank-tiebreak-node (snippet->post-node
+                              "<article>
+                                 <h5>Category</h5>
+                                 <h2>Scaling Distributed Queues</h2>
+                                 <a href=\"/blog/post-42\">Read more</a>
+                               </article>")
           same-rank-node (snippet->post-node
                           "<article>
                              <h2>Category</h2>
@@ -400,17 +432,101 @@
                            </article>")]
       (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information date-heading-node))))
       (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information eyebrow-node))))
+      (is (= "Scaling our queues" (:title (sut/extract-feed-information higher-rank-category-node))))
+      (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information rank-tiebreak-node))))
       (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information same-rank-node))))))
 
-  (testing "ignores <time> and <svg> elements inside headings"
-    (let [node (snippet->post-node
-                "<article>
-                   <a href=\"/blog/release-notes\">
-                     <h3><svg><title>External</title></svg>November Release Notes <time>Nov 12, 2026</time></h3>
-                   </a>
-                 </article>")
-          entry (sut/extract-feed-information node)]
-      (is (= "November Release Notes" (:title entry))))))
+  (testing "does not strip inline elements inside anchor or sibling tags/headings as descriptions"
+    (let [em-node (snippet->post-node
+                   "<article><a href=\"/blog/intro-to-fp\">Introduction to <em>Functional Programming</em></a></article>")
+          flat-em-node (snippet->post-node
+                        "<a href=\"/blog/intro-to-fp\">Introduction to <em>Functional Programming</em></a>")
+          span-node (snippet->post-node
+                     "<article><a href=\"/blog/building-apps\">Building apps with <span>ClojureScript and React</span></a></article>")
+          div-span-node (snippet->post-node
+                         "<a href=\"/blog/clojure-guide\"><div>Building systems: <span>A guide to Clojure</span></div></a>")
+          tag-node (snippet->post-node
+                    "<article><a href=\"/blog/distributed-systems\">Understanding Distributed Systems</a><span class=\"tag\">Distributed Systems</span></article>")
+          heading-node (snippet->post-node
+                        "<article><a href=\"/blog/resilient-feeds\">Building Resilient Feeds</a><h3>Resilient Feeds</h3></article>")]
+      (is (= "Introduction to Functional Programming" (:title (sut/extract-feed-information em-node))))
+      (is (= "Introduction to Functional Programming" (:title (sut/extract-feed-information flat-em-node))))
+      (is (= "Building apps with ClojureScript and React" (:title (sut/extract-feed-information span-node))))
+      (is (= "Building systems: A guide to Clojure" (:title (sut/extract-feed-information div-span-node))))
+      (is (= "Understanding Distributed Systems" (:title (sut/extract-feed-information tag-node))))
+      (is (= "Building Resilient Feeds" (:title (sut/extract-feed-information heading-node))))))
+
+  (testing "keeps <p> atomic when wrapping <span> and rejoins split <span> titles"
+    (let [p-span-node (snippet->post-node
+                       "<div><a href=\"/blog/how-we-scaled-kafka\">
+                          <div>Kafka</div>
+                          <p><span>How we scaled Kafka across three regions</span></p>
+                        </a></div>")
+          split-span-node (snippet->post-node
+                           "<li><a href=\"/blog/how-we-built-super-rss\"><span class=\"hi\">How we built</span> <span>Super RSS</span></a></li>")
+          two-word-split-node (snippet->post-node
+                               "<li><a href=\"/blog/super-rss\"><span>Super</span><span>RSS</span></a></li>")]
+      (is (= "Kafka" (:title (sut/extract-feed-information p-span-node))))
+      (is (= "How we built Super RSS" (:title (sut/extract-feed-information split-span-node))))
+      (is (= "Super RSS" (:title (sut/extract-feed-information two-word-split-node))))))
+
+  (testing "prefers full multi-word titles over 1-word badges and eyebrows on short URL slugs"
+    (let [security-badge-node (snippet->post-node
+                               "<div><a href=\"/blog/security-practices\">
+                                  <span>Security</span>
+                                  <span>Our Latest Security Practices for Modern Cloud Workloads</span>
+                                </a></div>")
+          clojure-badge-node (snippet->post-node
+                              "<div><a href=\"/blog/clojure-spec?utm_source=home\">
+                                 <span>Clojure</span>
+                                 <span>A Deep Dive Into Clojure Spec and Generative Testing</span>
+                               </a></div>")
+          eyebrow-h5-node (snippet->post-node
+                           "<article>
+                              <h5>Security</h5>
+                              <h2>Our Latest Security Practices for Modern Cloud Workloads</h2>
+                              <a href=\"/blog/security-practices\">Read more →</a>
+                            </article>")
+          eyebrow-3word-node (snippet->post-node
+                              "<article>
+                                 <h5>Engineering</h5>
+                                 <h2>How Our Engineering Team Reduced CI Build Times by Eighty Percent</h2>
+                                 <a href=\"/blog/engineering-build-times\">Read more</a>
+                               </article>")
+          div-summary-node (snippet->post-node
+                            "<div><a href=\"/blog/how-we-scaled-kafka\">
+                               <div>Scaling Kafka</div>
+                               <div>In this post we walk through how we scaled Kafka to handle ten million messages per second across three regions with zero downtime and predictable latency.</div>
+                             </a></div>")
+          badge-node (snippet->post-node
+                      "<div><a href=\"/blog/how-we-scaled-kafka\">
+                         <span>Kafka</span>
+                         <span>How We Scaled Kafka for Millions</span>
+                       </a></div>")]
+      (is (= "Our Latest Security Practices for Modern Cloud Workloads" (:title (sut/extract-feed-information security-badge-node))))
+      (is (= "A Deep Dive Into Clojure Spec and Generative Testing" (:title (sut/extract-feed-information clojure-badge-node))))
+      (is (= "Our Latest Security Practices for Modern Cloud Workloads" (:title (sut/extract-feed-information eyebrow-h5-node))))
+      (is (= "How Our Engineering Team Reduced CI Build Times by Eighty Percent" (:title (sut/extract-feed-information eyebrow-3word-node))))
+      (is (= "Scaling Kafka" (:title (sut/extract-feed-information div-summary-node))))
+      (is (= "How We Scaled Kafka for Millions" (:title (sut/extract-feed-information badge-node))))))
+
+  (testing "ignores <time> and <svg> elements inside headings and anchors without breaking inline spacing"
+    (let [svg-time-node (snippet->post-node
+                         "<article>
+                            <a href=\"/blog/release-notes\">
+                              <h3><svg><title>External</title></svg>November Release Notes <time>Nov 12, 2026</time></h3>
+                            </a>
+                          </article>")
+          em-time-node (snippet->post-node
+                        "<article><a href=\"/blog/cljs\"><h3>Clojure<em>Script</em> <time>Nov 12, 2026</time></h3></a></article>")
+          code-time-node (snippet->post-node
+                          "<article><a href=\"/blog/fn\"><h3>Using <code>map</code>, <code>filter</code>, and <code>reduce</code> <time>2026-01-01</time></h3></a></article>")
+          anchor-inline-time-node (snippet->post-node
+                                   "<article><a href=\"/blog/spec\">How <em>Clojure</em>'s <code>spec</code> works <time>Nov 12, 2026</time></a></article>")]
+      (is (= "November Release Notes" (:title (sut/extract-feed-information svg-time-node))))
+      (is (= "ClojureScript" (:title (sut/extract-feed-information em-time-node))))
+      (is (= "Using map, filter, and reduce" (:title (sut/extract-feed-information code-time-node))))
+      (is (= "How Clojure's spec works" (:title (sut/extract-feed-information anchor-inline-time-node)))))))
 
 (deftest clean-title-test
   (testing "strips trailing and leading full-month and abbreviated dates"
@@ -451,10 +567,22 @@
     (is (= "Venture Dallas 2023 Presenting Company"
            (#'sut/clean-title "Venture Dallas 2023 Presenting Company"))))
 
-  (testing "strips CTA text without corrupting sentence-case titles"
+  (testing "strips CTA text and adjacent dates without corrupting sentence-case titles"
     (is (nil? (#'sut/clean-title "read more")))
     (is (nil? (#'sut/clean-title "READ MORE")))
     (is (nil? (#'sut/clean-title "LEARN MORE")))
+    (is (nil? (#'sut/clean-title "Read more →")))
+    (is (nil? (#'sut/clean-title "Read more...")))
+    (is (nil? (#'sut/clean-title "14 Sep 2023 Read more")))
+    (is (nil? (#'sut/clean-title "Read more 14 Sep 2023")))
+    (is (= "My title"
+           (#'sut/clean-title "My title 14 Sep 2023 Read more")))
+    (is (= "My title"
+           (#'sut/clean-title "My title 14 Sep 2023 - read more")))
+    (is (= "Title"
+           (#'sut/clean-title "Title - Read more - Blog")))
+    (is (= "How to read more"
+           (#'sut/clean-title "How to read more 14 Sep 2023")))
     (is (= "Scaling Queues"
            (#'sut/clean-title "Scaling Queues — read more")))
     (is (= "Scaling Queues."
@@ -462,10 +590,23 @@
     (is (= "Scaling Queues"
            (#'sut/clean-title "Scaling Queues Read more")))
     (is (= "Scaling Queues"
+           (#'sut/clean-title "Scaling Queues Read More")))
+    (is (= "Scaling Queues"
            (#'sut/clean-title "Scaling Queues READ MORE")))
     (is (= "How to read more"
            (#'sut/clean-title "How to read more")))
     (is (= "Why engineers should learn more"
            (#'sut/clean-title "Why engineers should learn more")))
     (is (= "When to continue reading"
-           (#'sut/clean-title "When to continue reading")))))
+           (#'sut/clean-title "When to continue reading"))))
+
+  (testing "handles pathological separator, whitespace, and query inputs without quadratic backtracking"
+    (let [dashes (str "Title" (apply str (repeat 8000 "-")) " foo")
+          arrows (str "Title" (apply str (repeat 8000 "→")) " foo")
+          desc-dashes (str "Title" (apply str (repeat 8000 "-")) "X Some description text here")
+          newline-query-url (str "https://example.com/blog/my-post" (apply str (repeat 15000 "?")) "\nx")]
+      (is (= dashes (#'sut/clean-title dashes)))
+      (is (= arrows (#'sut/clean-title arrows)))
+      (is (= (str "Title" (apply str (repeat 8000 "-")) "X")
+             (#'sut/strip-description desc-dashes "Some description text here")))
+      (is (= "my post" (#'sut/extract-title-from-url newline-query-url))))))
