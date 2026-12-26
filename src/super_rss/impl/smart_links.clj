@@ -50,6 +50,28 @@
 (def min-length-anchor-href 10)
 (def min-length-anchor-content 12)
 
+(def ^:private cta-phrases
+  "(?:read more|continue reading|learn more)")
+
+(def ^:private standalone-cta-re
+  (re-pattern (str "(?i)^" cta-phrases "$")))
+
+(def ^:private separated-cta-re
+  (re-pattern (str "(?i)\\s*[-–—|·•→]+\\s*" cta-phrases "$")))
+
+(def ^:private punctuated-cta-re
+  (re-pattern (str "(?i)(?<=[.!?])\\s+" cta-phrases "$")))
+
+(def ^:private capitalized-cta-re
+  #"\s+(?:Read more|READ MORE|Continue reading|CONTINUE READING|Learn more|LEARN MORE)$")
+
+(defn- strip-cta-suffix [s]
+  (-> s
+      (string/replace standalone-cta-re "")
+      (string/replace separated-cta-re "")
+      (string/replace punctuated-cta-re "")
+      (string/replace capitalized-cta-re "")))
+
 (defn- clean-title
   "Clean and normalize title text by removing common unwanted patterns"
   [s]
@@ -64,9 +86,7 @@
           ;; Remove leading/trailing dates (and optional trailing author after a date)
           date/strip-edge-dates
           ;; Remove common navigation text
-          (string/replace #"(?i)\s*Read more\s*$" "")
-          (string/replace #"(?i)\s*Continue reading\s*$" "")
-          (string/replace #"(?i)\s*Learn more\s*$" "")
+          strip-cta-suffix
           ;; Remove common blog navigation patterns (only at the end)
           (string/replace #"\s*[-–]\s*Blog\s*$" "")
           (string/replace #"\s*[-–]\s*News\s*$" "")
@@ -98,13 +118,17 @@
                         (sort))
         date (->> text-contents
                   (map #(subs % 0 (min 50 (count %))))
-                  (some #(when (date/str->date %) (date/str->date %))))]
-    {:title (clean-string (first long-texts))
-     :description (when (< 1 (count long-texts))
-                    (->> long-texts
-                         (sort-by count)
-                         last
-                         clean-string))
+                  (some #(when (date/str->date %) (date/str->date %))))
+        raw-title (first long-texts)
+        raw-description (when (< 1 (count long-texts))
+                          (->> long-texts
+                               (sort-by count)
+                               last))]
+    {:title (clean-string raw-title)
+     :description (clean-string raw-description)
+     :description-candidate (some-> (or raw-description raw-title)
+                                    (string/replace #"\s+" " ")
+                                    string/trim)
      :date date}))
 
 (defn- comp-content-length
@@ -113,34 +137,17 @@
     1
     0))
 
+(def ^:private heading-rank
+  {:h1 1 :h2 2 :h3 3 :h4 4 :h5 5 :h6 6})
+
 (def ^:private heading-selector
-  #{[:h1] [:h2] [:h3] [:h4] [:h5]})
+  (set (map vector (keys heading-rank))))
 
 (def ^:private ignored-title-tags
   #{:time :script :style :svg :noscript})
 
 (def ^:private inline-text-tags
   #{:em :strong :b :i :u :code :mark :small :sub :sup :abbr :cite :q :wbr})
-
-(defn- find-title-in-anchor
-  "Look for title elements (h1, h2, h3, h4, h5) within the anchor"
-  [anchor]
-  (when anchor
-    (->> (html/select anchor heading-selector)
-         (map html/text)
-         (map string/trim)
-         (remove string/blank?)
-         first)))
-
-(defn- find-title-in-node
-  "Look for title elements (h1, h2, h3, h4, h5) within the post container"
-  [post-node]
-  (when post-node
-    (->> (html/select post-node heading-selector)
-         (map html/text)
-         (map string/trim)
-         (remove string/blank?)
-         first)))
 
 (defn- extract-title-from-url
   "Extract a readable title from a URL path"
@@ -205,18 +212,24 @@
     #{}))
 
 (defn- strip-description
-  "Remove a duplicated trailing description from title when title is strictly longer."
+  "Remove a duplicated trailing description from title when title is strictly longer
+   and the description starts on a whitespace or separator boundary."
   [title description]
-  (if (and (string? title)
-           (string? description)
-           (not (string/blank? description))
-           (> (count title) (count description))
-           (string/ends-with? title description))
-    (let [trimmed (-> (subs title 0 (- (count title) (count description)))
-                      (string/replace #"[\s\-–—:|·•]+$" "")
-                      string/trim)]
-      (if (string/blank? trimmed) title trimmed))
-    title))
+  (let [norm-desc (some-> description string/trim (string/replace #"\s+" " "))]
+    (if (and (string? title)
+             (string? norm-desc)
+             (not (string/blank? norm-desc))
+             (> (count title) (count norm-desc))
+             (string/ends-with? title norm-desc))
+      (let [prefix-end (- (count title) (count norm-desc))
+            boundary-char (subs title (dec prefix-end) prefix-end)]
+        (if (re-matches #"[\s–—:|·•]" boundary-char)
+          (let [trimmed (-> (subs title 0 prefix-end)
+                            (string/replace #"[\s\-–—:|·•]+$" "")
+                            string/trim)]
+            (if (string/blank? trimmed) title trimmed))
+          title))
+      title)))
 
 (defn- pick-best-candidate [candidates link]
   (let [non-p (remove #(= :p (:tag %)) candidates)
@@ -235,15 +248,35 @@
           (or (:text (first (filter #(> (count (string/split (:text %) #"\s+")) 1) pool)))
               (:text (first pool))))))))
 
+(defn- find-heading
+  "Look for the best cleaned heading (h1-h6) within node, preferring higher rank and URL slug match."
+  [node link]
+  (when node
+    (let [candidates (->> (html/select node heading-selector)
+                          (keep (fn [h]
+                                  (when-let [cleaned (some-> h node-text clean-title)]
+                                    {:tag (:tag h) :text cleaned}))))]
+      (when (seq candidates)
+        (let [best-rank (apply min (map #(heading-rank (:tag %)) candidates))
+              top-headings (filter #(= best-rank (heading-rank (:tag %))) candidates)]
+          (pick-best-candidate top-headings link))))))
+
+(defn- clean-candidate-text [text description]
+  (when-let [cleaned (-> text
+                         (strip-description description)
+                         clean-title)]
+    (let [without-desc (strip-description cleaned description)]
+      (if (= without-desc cleaned)
+        cleaned
+        (clean-title without-desc)))))
+
 (defn- extract-anchor-title
   "Extract a clean title from an anchor's child elements, ignoring dates, <time>, and duplicated descriptions."
   [anchor link description]
   (when anchor
     (let [candidates (->> (collect-anchor-candidates anchor)
                           (keep (fn [{:keys [tag text]}]
-                                  (when-let [cleaned (-> text
-                                                         (strip-description description)
-                                                         clean-title)]
+                                  (when-let [cleaned (clean-candidate-text text description)]
                                     {:tag tag :text cleaned}))))]
       (when (seq candidates)
         (pick-best-candidate candidates link)))))
@@ -259,15 +292,14 @@
                            (sort comp-content-length)
                            last))
         link (-> main-anchor :attrs :href)
-        anchor-title (find-title-in-anchor main-anchor)
-        nearby-title (find-title-in-node post-node)
+        anchor-title (find-heading main-anchor link)
+        nearby-title (find-heading post-node link)
         extra-content (search-for-extra-content post-node)
-        description (clean-string (:description extra-content))
-        description-candidate (or description (clean-string (:title extra-content)))
-        structured-anchor-title (extract-anchor-title main-anchor link description-candidate)
+        description (:description extra-content)
+        structured-anchor-title (extract-anchor-title main-anchor link (:description-candidate extra-content))
         url-title (extract-title-from-url link)
-        final-title (or (clean-title anchor-title)
-                        (clean-title nearby-title)
+        final-title (or anchor-title
+                        nearby-title
                         structured-anchor-title
                         (clean-title (:title extra-content))
                         url-title)]

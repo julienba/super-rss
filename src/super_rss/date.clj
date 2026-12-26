@@ -8,10 +8,10 @@
                     "d MMMM, yyyy" "yyyy-MM-dd" "dd MMM yyyy"])
 
 (def ^:private month-names-pattern
-  "(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\\.?")
+  "(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sept|Sep|Oct|Nov|Dec)\\.?")
 
 (def ^:private date-subpattern
-  (str "(?:"
+  (str "(?i:"
        month-names-pattern "\\s+\\d{1,2},?\\s+\\d{4}"
        "|"
        "\\d{1,2}\\s+" month-names-pattern ",?\\s+\\d{4}"
@@ -21,31 +21,40 @@
        "\\d{1,2}/\\d{1,2}/\\d{4}"
        ")"))
 
+(def ^:private author-subpattern
+  (str "(?:"
+       "[\\p{L}\\p{N}][\\p{L}\\p{N}-]*(?:\\.[\\p{L}\\p{N}-]+)+"
+       "|"
+       "\\p{Lu}[\\p{L}\\p{M}'-]*\\.?(?:\\s+(?:(?:da|de|del|della|di|du|la|le|van|von|der|den|ter|ten)\\s+)?\\p{Lu}[\\p{L}\\p{M}'-]*\\.?){0,3}"
+       ")"))
+
 (def ^:private whole-date-re
-  (re-pattern (str "(?i)^" date-subpattern "$")))
+  (re-pattern (str "^" date-subpattern "$")))
 
 (def ^:private leading-date-re
-  (re-pattern (str "(?i)^" date-subpattern "(?:\\s*[-–—|·•]\\s*|\\s+)")))
+  (re-pattern (str "^" date-subpattern "(?:\\s*[-–—|·•]\\s*|\\s+)")))
 
 (def ^:private trailing-date-author-re
-  (re-pattern (str "(?i)(?:\\s*[-–—|·•]\\s*|\\s+)" date-subpattern "(?:\\s*[-–—|·•]\\s*|\\s+)[\\p{L}\\p{M}\\s.'-]+$")))
+  (re-pattern (str "(?:\\s*[-–—|·•]\\s*|\\s+)" date-subpattern "(?:\\s*[-–—|·•]\\s*|\\s+)" author-subpattern "$")))
 
 (def ^:private trailing-date-re
-  (re-pattern (str "(?i)(?:\\s*[-–—|·•]\\s*|\\s+)" date-subpattern "$")))
+  (re-pattern (str "(?:\\s*[-–—|·•]\\s*|\\s+)" date-subpattern "$")))
 
-(def ^:private prose-prepositions
-  #{"on" "in" "by" "from" "since" "until" "before" "after" "of" "for" "to" "at" "around" "during"})
+(def ^:private prose-context-words
+  #{"on" "in" "by" "from" "since" "until" "before" "after" "of" "for" "to" "at" "around" "during"
+    "the" "a" "an" "our" "my" "your" "this" "that" "these" "those"
+    "how" "why" "when" "where" "what" "who" "which"})
 
 (defn- strip-trailing-if-not-prose [s re]
-  (if-let [m (re-find re s)]
-    (let [matched (if (vector? m) (first m) m)
-          prefix (string/trim (subs s 0 (- (count s) (count matched))))
-          last-word (some-> (re-find #"\S+$" prefix) string/lower-case)]
-      (if (or (string/blank? prefix)
-              (prose-prepositions last-word))
-        s
-        prefix))
-    s))
+  (let [matcher (re-matcher re s)]
+    (if (.find matcher)
+      (let [prefix (string/trim (subs s 0 (.start matcher)))
+            last-word (some-> (re-find #"\S+$" prefix) string/lower-case)]
+        (if (or (string/blank? prefix)
+                (prose-context-words last-word))
+          s
+          prefix))
+      s)))
 
 (defn strip-edge-dates
   "Strip leading or trailing dates (and optional trailing author after a date) from a title string."

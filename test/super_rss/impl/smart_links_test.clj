@@ -357,7 +357,60 @@
                    <p>Building Resilient Feeds</p>
                  </article>")
           entry (sut/extract-feed-information node)]
-      (is (= "Building Resilient Feeds" (:title entry))))))
+      (is (= "Building Resilient Feeds" (:title entry)))))
+
+  (testing "strips duplicated multi-line HTML description and trailing CTA"
+    (let [node (snippet->post-node
+                "<article>
+                   <a href=\"/blog/flat-card-post\">Building Resilient Feeds
+                     This article explains how to handle retries
+                     and timeouts gracefully across flaky websites. Read more</a>
+                   <p>This article explains how to handle retries
+                      and timeouts gracefully across flaky websites.</p>
+                 </article>")
+          entry (sut/extract-feed-information node)]
+      (is (= "Building Resilient Feeds" (:title entry)))))
+
+  (testing "does not strip description suffix that starts inside a hyphenated compound"
+    (let [node (snippet->post-node
+                "<article>
+                   <a href=\"/blog/microservices-post\">Introducing super-microservices architecture</a>
+                   <p>microservices architecture</p>
+                 </article>")
+          entry (sut/extract-feed-information node)]
+      (is (= "Introducing super-microservices architecture" (:title entry)))))
+
+  (testing "skips date-only heading and prefers higher-rank heading over category eyebrow"
+    (let [date-heading-node (snippet->post-node
+                             "<article>
+                                <h5>November 12, 2026</h5>
+                                <h2>Scaling Distributed Queues</h2>
+                                <a href=\"/blog/scaling-distributed-queues\">Read more</a>
+                              </article>")
+          eyebrow-node (snippet->post-node
+                        "<article>
+                           <h5>Category</h5>
+                           <h2><a href=\"/blog/scaling-distributed-queues\">Scaling Distributed Queues</a></h2>
+                         </article>")
+          same-rank-node (snippet->post-node
+                          "<article>
+                             <h2>Category</h2>
+                             <h2>Scaling Distributed Queues</h2>
+                             <a href=\"/blog/scaling-distributed-queues\">Read more</a>
+                           </article>")]
+      (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information date-heading-node))))
+      (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information eyebrow-node))))
+      (is (= "Scaling Distributed Queues" (:title (sut/extract-feed-information same-rank-node))))))
+
+  (testing "ignores <time> and <svg> elements inside headings"
+    (let [node (snippet->post-node
+                "<article>
+                   <a href=\"/blog/release-notes\">
+                     <h3><svg><title>External</title></svg>November Release Notes <time>Nov 12, 2026</time></h3>
+                   </a>
+                 </article>")
+          entry (sut/extract-feed-information node)]
+      (is (= "November Release Notes" (:title entry))))))
 
 (deftest clean-title-test
   (testing "strips trailing and leading full-month and abbreviated dates"
@@ -391,5 +444,28 @@
   (testing "preserves dates inside prose and standalone years"
     (is (= "What happened on January 19, 2021"
            (#'sut/clean-title "What happened on January 19, 2021")))
+    (is (= "The May 12, 2022 outage postmortem"
+           (#'sut/clean-title "The May 12, 2022 outage postmortem")))
+    (is (= "Release 2026-03-15 brings streaming support"
+           (#'sut/clean-title "Release 2026-03-15 brings streaming support")))
     (is (= "Venture Dallas 2023 Presenting Company"
-           (#'sut/clean-title "Venture Dallas 2023 Presenting Company")))))
+           (#'sut/clean-title "Venture Dallas 2023 Presenting Company"))))
+
+  (testing "strips CTA text without corrupting sentence-case titles"
+    (is (nil? (#'sut/clean-title "read more")))
+    (is (nil? (#'sut/clean-title "READ MORE")))
+    (is (nil? (#'sut/clean-title "LEARN MORE")))
+    (is (= "Scaling Queues"
+           (#'sut/clean-title "Scaling Queues — read more")))
+    (is (= "Scaling Queues."
+           (#'sut/clean-title "Scaling Queues. learn more")))
+    (is (= "Scaling Queues"
+           (#'sut/clean-title "Scaling Queues Read more")))
+    (is (= "Scaling Queues"
+           (#'sut/clean-title "Scaling Queues READ MORE")))
+    (is (= "How to read more"
+           (#'sut/clean-title "How to read more")))
+    (is (= "Why engineers should learn more"
+           (#'sut/clean-title "Why engineers should learn more")))
+    (is (= "When to continue reading"
+           (#'sut/clean-title "When to continue reading")))))
