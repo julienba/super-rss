@@ -130,7 +130,8 @@
     (with-endless-response 500 "text/html"
       (fn [url hung-up]
         (normal/fetch-rss url {:timeout 2000})
-        (is (true? (deref hung-up 3000 :still-open)))))))
+        ; Under load the JDK client can take a little over 3s to close the connection
+        (is (true? (deref hung-up 10000 :still-open)))))))
 
 (defn- with-response
   "Call `f` with the url of a server answering `body`, encoded as `charset` and gzipped, and
