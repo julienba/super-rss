@@ -17,6 +17,8 @@
 (def sample1 (load-html "smart_links/sample1.html"))
 (def sample2 (load-html "smart_links/sample2.html"))
 (def sample3 (load-html "smart_links/sample3.html"))
+(def sample4 (load-html "smart_links/sample4.html"))
+(def sample5 (load-html "smart_links/sample5.html"))
 
 (defn- scrape
   "The entries `strategy` finds in the page `body` served at `path`."
@@ -232,6 +234,57 @@
                :published-date nil}]
              (take-last 3 results))
           "All the results are prefix by 'news'"))))
+
+(defn- scrape-sample
+  "The path and title of the entries `strategy` finds in a saved page, sorted."
+  [strategy base-url path body]
+  (site/with-site {(str base-url path) body}
+    (fn [_]
+      (sort (map (fn [{:keys [link title]}] [(string/replace link base-url "") title])
+                 (strategy (str base-url path)))))))
+
+;; Real pages, menus and footers included. They pin what is found today, noise too: a
+;; difference is to be looked at, and accepted when it is an improvement
+(deftest usertesting-page-test
+  (let [expected [["/blog/ai-chatbot-testing" "ai chatbot testing"]
+                  ["/blog/ai-customer-journey-testing" "ai customer journey testing"]
+                  ["/blog/boost-ad-roi-with-audience-insights" "boost ad roi with audience insights"]
+                  ["/blog/boost-return-on-ad-spend" "boost return on ad spend"]
+                  ["/blog/build-marketing-roi-before-launch" "build marketing roi before launch"]
+                  ["/blog/campaign-optimization-early-insights" "campaign optimization early insights"]
+                  ["/blog/commercials-ai-more-reality-less-posturing" "commercials ai more reality less posturing"]
+                  ["/blog/how-usertesting-improves-ux-strategy" "how usertesting improves ux strategy"]
+                  ["/blog/improve-digital-customer-experience-retail" "improve digital customer experience retail"]
+                  ["/blog/marketing-questions-to-ask-and-test" "marketing questions to ask and test"]
+                  ["/blog/missing-piece-your-cx-strategy-hint-its-not-more-tech" "missing piece your cx strategy hint its not more tech"]
+                  ["/blog/paid-traffic-drop-channel-engagement" "paid traffic drop channel engagement"]
+                  ["/blog/pre-launch-vs-ab-testing" "pre launch vs ab testing"]
+                  ["/blog/product-velocity-myths-costing-you-time" "product velocity myths costing you time"]
+                  ; Noise, from the menu
+                  ["/company/newsroom" "Newsroom"]]]
+    (doseq [strategy [sut/poor-man-rss-html flat-sut/flat-poor-man-rss-html]]
+      (is (= expected (scrape-sample strategy "https://www.usertesting.com" "/blog" sample4))))))
+
+(deftest beehiiv-page-test
+  (testing "every article is isolated in its own container, only the flat strategy finds them"
+    (is (= [; Noise
+            ["/authors" "Michael van Lier"]
+            ["/p/bullsh-t-builds-nothing-this-does" "bullsh t builds nothing this does"]
+            ["/p/defensible-advantage-still-exist" "defensible advantage still exist"]
+            ["/p/europe-s-28th-regime-for-our-tech-future" "europe s 28th regime for our tech future"]
+            ["/p/framing-success-it-s-not-luck-it-s-reps-3cf25741f4bdb2b0" "framing success it s not luck it s reps 3cf25741f4bdb2b0"]
+            ["/p/missing-link-connecting-tech-leaders" "missing link connecting tech leaders"]
+            ["/p/outrageous-prototype-momentum" "outrageous prototype momentum"]
+            ["/p/pitch-decks-don-t-build-companies-this-does" "pitch decks don t build companies this does"]
+            ["/p/state-studio-dual-residency" "state studio dual residency"]
+            ["/p/the-cost-of-innovation-is-plummeting-but-the-stakes-have-never-been-higher"
+             "the cost of innovation is plummeting but the stakes have never been higher"]
+            ["/p/the-future-belongs-to-those-who-build" "the future belongs to those who build"]
+            ["/p/the-math-behind-momentum" "the math behind momentum"]
+            ["/p/why-founders-are-choosing-the-studio-model" "why founders are choosing the studio model"]
+            ; Noise
+            ["/subscribe" "Subscribe now"]]
+           (scrape-sample flat-sut/flat-poor-man-rss-html "https://builders-newsletter.beehiiv.com" "/" sample5)))))
 
 (deftest unlinked-title-test
   (testing "a card whose links hold no title, one empty and one \"Read more\", is titled after its URL"
