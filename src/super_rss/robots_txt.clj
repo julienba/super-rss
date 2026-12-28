@@ -16,13 +16,3 @@
             (map (fn [line]
                    (let [[k v] (string/split line #": ")]
                      {:key k :value v}))))))))
-
-(defn medium? [robots-vec]
-  (some (fn [robots-line] (= {:key "License" :value "https://medium.com/license.xml"}
-                               robots-line))
-          robots-vec))
-
-;; (def resp (get-robots-txt "https://uxdesign.cc"))
-;; (medium? resp)
-
-;; (get-robots-txt "https://mastra.ai/")

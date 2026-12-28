@@ -194,46 +194,27 @@
 ;; Minimum number of nodes that needs to contains feed-like information
 (def min-node 2)
 
+;; Number of parents explored above a link
+(def ^:private max-list-depth 5)
+
 (defn- find-list*
-  "Explore parent nodes to see if one is a list of content"
+  "Explore parent nodes, closest first, to see if one is a list of content"
   [root-url content href]
   (if-let [loc (-> (hs/select-locs (hs/child (hs/and (hs/tag :a)
                                                      (hs/attr :href #(= (util/url->absolute-url root-url %)
                                                                         href))))
                                    content)
                    first)]
-    (let [childs->entry (fn [maybe-childs]
-                          (->> maybe-childs
-                               (filter map?)
-                               (map extract-feed-information)
-                               (remove nil?)))
-          results0 (-> loc
-                       z/up
-                       z/children
-                       childs->entry)
-          results1 (-> loc
-                       z/up z/up
-                       z/children
-                       childs->entry)
-          results2 (-> loc
-                       z/up z/up z/up
-                       z/children
-                       childs->entry)
-          results3 (-> loc
-                       z/up z/up z/up z/up
-                       z/children
-                       childs->entry)
-          results4 (-> loc
-                       z/up z/up z/up z/up z/up
-                       z/children
-                       childs->entry)]
-      (cond
-        (< min-node (count results0)) results0
-        (< min-node (count results1)) results1
-        (< min-node (count results2)) results2
-        (< min-node (count results3)) results3
-        (< min-node (count results4)) results4
-        :else nil))
+    (->> (iterate z/up loc)
+         (drop 1)
+         (take max-list-depth)
+         ; There is nothing above the root
+         (take-while some?)
+         (map (fn [parent]
+                (->> (z/children parent)
+                     (filter map?)
+                     (keep extract-feed-information))))
+         (some #(when (< min-node (count %)) %)))
     (throw (ex-info "The href cannot be found in the document"
                     {:href href
                      :root-url root-url}))))
@@ -268,7 +249,7 @@
   ([url] (poor-man-rss-html url nil))
   ([url opts]
    (let [content (rss.html/fetch-hickory url {"User-Agent" "super-rss poor-man-rss"} opts)
-         root-url (common/get-root-url url)
+         root-url (str (util/get-base-url url) "/")
          all-links (->> (find-all-links root-url content)
                         (remove #(= url %)))]
      (find-list root-url content all-links))))

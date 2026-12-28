@@ -2,7 +2,6 @@
   "Variation of smart links that get all links, the downside being the risk of high noise"
   (:require [hickory.select :as hs]
             [super-rss.html :as rss.html]
-            [super-rss.impl.common :as common]
             [super-rss.impl.smart-links :as smart-links]
             [super-rss.util :as util]))
 
@@ -21,7 +20,7 @@
   ([url] (flat-poor-man-rss-html url nil))
   ([url opts]
    (let [content (rss.html/fetch-hickory url {"User-Agent" "super-rss poor-man-rss"} opts)
-         root-url (common/get-root-url url)
+         root-url (str (util/get-base-url url) "/")
          all-links (->> (smart-links/find-all-links root-url content)
                         (remove #(= url %))
                         (remove nil?)

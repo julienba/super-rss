@@ -57,38 +57,3 @@
   ([url opts]
    (let [opts (assoc opts :url url :method :get)]
      (request opts))))
-
-(defn delete
-  "Convenience wrapper for `request` with method `:delete`"
-  ([url] (delete url nil))
-  ([url opts]
-   (let [opts (assoc opts :url url :method :delete)]
-     (request opts))))
-
-(defn head
-  "Convenience wrapper for `request` with method `:head`"
-  ([url] (head url nil))
-  ([url opts]
-   (let [opts (assoc opts :url url :method :head)]
-     (request opts))))
-
-(defn post
-  "Convenience wrapper for `request` with method `:post`"
-  ([url] (post url nil))
-  ([url opts]
-   (let [opts (assoc opts :url url :method :post)]
-     (request opts))))
-
-(defn patch
-  "Convenience wrapper for `request` with method `:patch`"
-  ([url] (patch url nil))
-  ([url opts]
-   (let [opts (assoc opts :url url :method :patch)]
-     (request opts))))
-
-(defn put
-  "Convenience wrapper for `request` with method `:put`"
-  ([url] (put url nil))
-  ([url opts]
-   (let [opts (assoc opts :url url :method :put)]
-     (request opts))))

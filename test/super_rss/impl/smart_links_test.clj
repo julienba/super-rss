@@ -257,6 +257,45 @@
                  (map :title (sut/poor-man-rss-html "http://company.com/blog")))
               heading))))))
 
+;; The parser wraps a body in <html>, so a link right under it is 2 levels below the root
+(deftest shallow-link-test
+  (let [links (fn [n]
+                (string/join (map #(format "<a href=\"/blog/article-number-%s\">Title of article %s</a>" % %)
+                                  (range n))))
+        run (fn [body]
+              (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body "http://company.com/"))]
+                (sut/poor-man-rss-html "http://company.com/")))]
+    (testing "the search for a list stops at the root of the document"
+      (is (empty? (run (links 1))))
+      (is (empty? (run (str "<div>" (links 2) "</div>")))))
+    (testing "a list right under the body is found"
+      (is (= 3 (count (run (links 3))))))))
+
+(deftest find-list-levels-test
+  (let [run (fn [depth]
+              (let [card (fn [n]
+                           (str (string/join (repeat depth "<div>"))
+                                (format "<a href=\"/blog/article-number-%s\">Title of article %s</a>" n n)
+                                (string/join (repeat depth "</div>"))))
+                    body (str "<main>" (string/join (map card (range 3))) "</main>")]
+                (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body "http://company.com/"))]
+                  (count (sut/poor-man-rss-html "http://company.com/")))))]
+    (is (= [3 3 3 3 3 0] (map run (range 6)))
+        "A list is looked for up to 5 levels above the link")))
+
+(deftest port-is-kept-test
+  (testing "links of a site on a non-default port are its own"
+    (let [url "http://localhost:3000/"
+          body "<ul><li><a href=\"/blog/first-article\">First article</a></li>
+                    <li><a href=\"/blog/second-article\">Second article</a></li>
+                    <li><a href=\"http://localhost:3000/blog/third-article\">Third article</a></li></ul>"
+          expected ["http://localhost:3000/blog/first-article"
+                    "http://localhost:3000/blog/second-article"
+                    "http://localhost:3000/blog/third-article"]]
+      (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body url))]
+        (is (= expected (sort (map :link (sut/poor-man-rss-html url)))))
+        (is (= expected (sort (map :link (flat-sut/flat-poor-man-rss-html url)))))))))
+
 (deftest find-all-links-pagination-test
   (testing "filter out pagination links from find-all-links"
     (let [html-content (html->content-tree sample4 "https://www.usertesting.com/blog")

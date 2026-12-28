@@ -1,6 +1,5 @@
 (ns super-rss.impl.common
-  (:require [clojure.string :as string])
-  (:import (java.net URL)))
+  (:require [clojure.string :as string]))
 
 (def ignore-href-pattern
   (re-pattern "(?i)#|instagram|facebook|twitter|linkedin|/terms-and-privacy/|^/author|^/privacypolicy/|privacypolicy.html|^mailto:|^javascript:"))
@@ -28,13 +27,6 @@
        (not (string/ends-with? url "/news/"))
        (not (string/ends-with? url "/insights/"))
        (boolean (seq (re-find #"[a-zA-Z]+" (last (string/split url #"/")))))))
-
-;; TODO duplicated of super-rss.util but this one does not return the `/`
-(defn get-root-url [url]
-  (let [url-obj (URL. url)
-        host (.getHost url-obj)
-        protocol (.getProtocol url-obj)]
-    (str protocol "://" host "/")))
 
 (def ^:deprecated article-prefix
   #"(?i)#|^/blog/|^blog/|^/news/|^news/|^/articles/|^articles/|^/insights|^insights|^/library/|^library/")
