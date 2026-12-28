@@ -97,11 +97,11 @@
                    {:link
                     "http://company.com/company-io-recognized-as-one-of-atlantas-fastest-growing-companies-at-the-2022-atlanta-pacesetter-awards/",
                     :title
-                    "company.com recognized as one of Atlanta's fastest-growing companies at the 2022 Atlanta Pacesetter Awards 29 Apr 2022 company.com",
+                    "company.com recognized as one of Atlanta's fastest-growing companies at the 2022 Atlanta Pacesetter Awards",
                     :description nil,
                     :published-date #inst "2022-04-29T00:00:00.000-00:00"}
                    {:link "http://company.com/company-selected-as-a-venture-atlanta-2023-presenting-company/",
-                    :title "company.com Selected as a Venture Dallas 2023 Presenting Company 14 Sep 2023 company.com",
+                    :title "company.com Selected as a Venture Dallas 2023 Presenting Company",
                     :description nil,
                     :published-date #inst "2023-09-14T00:00:00.000-00:00"}
                    {:link "http://company.com/develop-a-digital-key-app-using-company-sdk/",
@@ -136,7 +136,7 @@
                     :description "Reversing Sherlock",
                     :published-date #inst "2020-06-24T00:00:00.000-00:00"}
                    {:link "http://company.com/the-value-of-principles/",
-                    :title "The value of principles 16 Dec 2021 João Paulo Soares",
+                    :title "The value of principles",
                     :description "The value of principles",
                     :published-date #inst "2021-12-16T00:00:00.000-00:00"}
                    {:link "http://company.com/writing-a-simple-mcumgr-client-with-rust/",
@@ -184,20 +184,20 @@
       (let [results (sort-by :link (sut/poor-man-rss-html "http://company.com/news"))]
         (is (= [{:link "http://company.com/news/autofill-technologies-pre-series-a-funding",
                  :title
-                 "Oct 28, 2021 Press-release AutoFill Technologies pre-Series A funding AutoFill, a Dutch deep tech company specialising in inspection workflow processes for the automotive and rail industries, has secured €2.6 million in pre-series A funding.",
+                 "AutoFill Technologies pre-Series A funding",
                  :description
                  "AutoFill, a Dutch deep tech company specialising in inspection workflow processes for the automotive and rail industries, has secured €2.6 million in pre-series A funding.",
                  :published-date #inst "2021-10-28T00:00:00.000-00:00"}
                 {:link "http://company.com/news/axelera-launches-seed-round",
                  :title
-                 "Sep 15, 2021 Press-release Dutch AI semiconductor startup Axelera AI launches with $12 million seed round Stealth company incubated by blockchain unicorn Bitfury Group and global nanoelectronics R &D center imec launches with $12 million seed round",
+                 "Dutch AI semiconductor startup Axelera AI launches with $12 million seed round",
                  :description
                  "Stealth company incubated by blockchain unicorn Bitfury Group and global nanoelectronics R &D center imec launches with $12 million seed round",
                  :published-date #inst "2021-09-15T00:00:00.000-00:00"}
                 {:link
                  "http://company.com/news/dutch-spatial-ald-company-sparknano-secures-further-funding-to-scale-up-spatial-atomic-layer-deposition-for-energy-applications",
                  :title
-                 "Nov 3, 2022 Press-release Dutch Spatial-ALD company SparkNano secures further funding to scale-up Spatial Atomic Layer Deposition for energy applications SparkNano B.V. announced today that it has closed a funding round of 5.5M EUR. The investment was led by Air Liquide Venture Capital (ALIAD, France) and was supported by Dutch investors Somerset Capital Partners and Invest-NL as well as the existing investors Innovation Industries, the Brabant Development Company (BOM) and TNO.",
+                 "Dutch Spatial-ALD company SparkNano secures further funding to scale-up Spatial Atomic Layer Deposition for energy applications",
                  :description
                  "SparkNano B.V. announced today that it has closed a funding round of 5.5M EUR. The investment was led by Air Liquide Venture Capital (ALIAD, France) and was supported by Dutch investors Somerset Capital Partners and Invest-NL as well as the existing investors Innovation Industries, the Brabant Development Company (BOM) and TNO.",
                  :published-date nil}]
@@ -205,18 +205,18 @@
         (is (= [{:link
                  "http://company.com/news/pharrowtech-raises-eu15-million-in-series-a-funding-to-develop-worlds-first-viable-wireless-alternative-for-optical-fiber",
                  :title
-                 "May 12, 2022 Press-release Pharrowtech raises €15 million in Series A funding to develop world 's first viable wireless alternative for optical fiber Pharrowtech, a leader in the design and development of millimeter wave (mmWave) hardware and software for next-generation wireless applications, today announces the closure of its €15 million Series A funding round to continue developing next-generation 60 GHz wireless RF transceivers and antenna technology.",
+                 "Pharrowtech raises €15 million in Series A funding to develop world 's first viable wireless alternative for optical fiber",
                  :description
                  "Pharrowtech, a leader in the design and development of millimeter wave (mmWave) hardware and software for next-generation wireless applications, today announces the closure of its €15 million Series A funding round to continue developing next-generation 60 GHz wireless RF transceivers and antenna technology.",
                  :published-date #inst "2022-05-12T00:00:00.000-00:00"}
                 {:link "http://company.com/news/portfolio-company-phix-enters-next-growth-phase",
                  :title
-                 "Jul 27, 2022 News Portfolio company PhiX enters next growth phase To continue to support their customers, PHIX secured €3 million in new capital for the short term and €20 million for the long term from the National Growth Fund. In addition, PHIX will occupy a new building to support further industrialization and scaling of photonic chip packaging in large volumes.",
+                 "Portfolio company PhiX enters next growth phase",
                  :description nil,
                  :published-date #inst "2022-07-27T00:00:00.000-00:00"}
                 {:link "http://company.com/news/protealis-extended-a-round",
                  :title
-                 "Sep 2, 2021 Press-release Sustainable protein seed start-up Protealis doubles capital upon closing its extended A-round The Ghent-based company Protealis, a spin-off from VIB and ILVO, was incorporated earlier this year backed by 6 Mio EUR VC funds. Now, Protealis raised an additional 5.7 Mio EUR in its extended A-round.",
+                 "Sustainable protein seed start-up Protealis doubles capital upon closing its extended A-round",
                  :description
                  "The Ghent-based company Protealis, a spin-off from VIB and ILVO, was incorporated earlier this year backed by 6 Mio EUR VC funds. Now, Protealis raised an additional 5.7 Mio EUR in its extended A-round.",
                  :published-date nil}]
@@ -234,6 +234,18 @@
         ;; Verify that we still get some valid results
         (is (pos? (count results))
             "Should still return some valid blog post links")))))
+
+(deftest heading-title-test
+  (testing "the heading alone is the title, whatever its level"
+    (let [card (fn [level]
+                 (format "<div><a href=\"/blog/article-level-%1$s\"><span>December 1, 2026</span><h%1$s>Heading of level %1$s</h%1$s><p>Some longer description of the article</p></a></div>"
+                         level))
+          body (str "<html><body><div>" (string/join (map card (range 1 7))) "</div></body></html>")]
+      (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body "http://company.com/blog"))]
+        (is (= (map #(str "Heading of level " %) (range 1 7))
+               (->> (sut/poor-man-rss-html "http://company.com/blog")
+                    (sort-by :link)
+                    (map :title))))))))
 
 (deftest find-all-links-pagination-test
   (testing "filter out pagination links from find-all-links"

@@ -118,10 +118,14 @@
     1
     0))
 
+(def ^:private heading-selector
+  "Matches any heading. A vector of tags would be a descendant chain instead."
+  #{[:h1] [:h2] [:h3] [:h4] [:h5] [:h6]})
+
 (defn- find-title-in-anchor
-  "Look for title elements (h1, h2, h3, h4, h5) within the anchor"
+  "Look for heading elements within the anchor"
   [anchor]
-  (->> (html/select anchor [:h1 :h2 :h3 :h4 :h5])
+  (->> (html/select anchor heading-selector)
        (map html/text)
        (map string/trim)
        (remove string/blank?)
@@ -131,8 +135,8 @@
   "Look for title elements that are siblings or children of the anchor's parent"
   [anchor]
   (let [anchor-parent (when anchor (-> anchor :content first))
-        siblings (when anchor-parent (html/select anchor-parent [:h1 :h2 :h3 :h4 :h5]))
-        children (html/select anchor [:h1 :h2 :h3 :h4 :h5])]
+        siblings (when anchor-parent (html/select anchor-parent heading-selector))
+        children (html/select anchor heading-selector)]
     (->> (concat siblings children)
          (map html/text)
          (map string/trim)
