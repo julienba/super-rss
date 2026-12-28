@@ -1,7 +1,10 @@
 (ns super-rss.http-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as string]
             [clojure.test :refer [deftest is testing]]
+            [super-rss.core :as core]
             [super-rss.error :as error]
+            [super-rss.html :as html]
             [super-rss.http :as sut]
             [super-rss.impl.normal :as normal])
   (:import [com.sun.net.httpserver HttpHandler HttpServer]
@@ -217,3 +220,175 @@
     (testing "the original client is untouched and its connection pool is shared"
       (is (= 10000 (.readTimeoutMillis base)))
       (is (identical? (.connectionPool base) (.connectionPool derived))))))
+
+(defn- with-site
+  "Call `f` with the base url of a server answering `pages`, a map of path to [status body],
+   and an atom listing the paths requested. Any other path answers a 404 page.
+   A `%s` in a body stands for the base url. A nil page hangs up without answering."
+  [pages f]
+  (let [requests (atom [])
+        server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+        base-url (str "http://127.0.0.1:" (.getPort (.getAddress server)))]
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (with-open [exchange exchange]
+                          (let [path (.getPath (.getRequestURI exchange))]
+                            (swap! requests conj path)
+                            (when-let [[status body] (get pages path [404 "<html><head><title>Not found</title></head></html>"])]
+                              (let [content (.getBytes (string/replace body "%s" base-url))]
+                                (.sendResponseHeaders exchange status (count content))
+                                (.write (.getResponseBody exchange) content))))))))
+    (.start server)
+    (try
+      (f base-url requests)
+      (finally
+        (.stop server 0)))))
+
+(defn- raised
+  "The ex-data of what `f` throws, or `:nothing-raised`."
+  [f]
+  (try (f) :nothing-raised (catch Exception e (ex-data e))))
+
+(def ^:private challenge-page
+  "<html><head><title>Just a moment...</title><meta name=\"description\" content=\"Checking\"></head></html>")
+
+(def ^:private article-page
+  "<html><head><title>An article | Site</title><meta name=\"description\" content=\"About it\"></head></html>")
+
+(deftest html-fetch-status-test
+  (with-site {"/article" [200 article-page]
+              "/challenge" [403 challenge-page]
+              "/hang-up" nil}
+    (fn [base-url requests]
+      (testing "an error page is raised, not parsed"
+        (doseq [fetch [html/fetch html/fetch-hickory]]
+          (is (= {:super-rss/error :http-status :status 404 :url (str base-url "/gone") :cause "HTTP 404"}
+                 (raised #(fetch (str base-url "/gone") {}))))
+          (is (= :challenge (:super-rss/error (raised #(fetch (str base-url "/challenge") {})))))
+          (is (some? (fetch (str base-url "/article") {})))))
+
+      (testing "extract-simple-html-meta has nothing to say about an error page"
+        (doseq [path ["/gone" "/challenge"]]
+          (is (= {:title nil :description nil} (html/extract-simple-html-meta (str base-url path)))))
+        (is (= {:title "An article" :description "About it"}
+               (html/extract-simple-html-meta (str base-url "/article")))))
+
+      (testing "extract-simple-html-meta still raises when there is no response"
+        (is (thrown? java.io.IOException (html/extract-simple-html-meta (str base-url "/hang-up")))))
+
+      (testing "extract-html-meta raises, and needs a single request"
+        (is (= :http-status (:super-rss/error (raised #(html/extract-html-meta (str base-url "/gone"))))))
+        (reset! requests [])
+        (is (= {:title "An article" :description "About it" :published-date nil :link (str base-url "/article")}
+               (html/extract-html-meta (str base-url "/article"))))
+        (is (= ["/article"] @requests))))))
+
+(def ^:private sitemap
+  "<?xml version=\"1.0\"?><urlset>
+   <url><loc>%s/blog/gone</loc></url><url><loc>%s/blog/article</loc></url></urlset>")
+
+(deftest sitemap-status-test
+  (testing "an article that answers an error is left out"
+    (with-site {"/" [200 "<html></html>"] "/sitemap.xml" [200 sitemap] "/blog/article" [200 article-page]}
+      (fn [base-url _]
+        (is (= [(str base-url "/blog/article")]
+               (map :link (:results (core/get-feed base-url {:method :sitemap :throw? true} {}))))))))
+
+  (testing "a homepage that fails, with a status or without, does not hide /sitemap.xml"
+    (doseq [homepage [[403 challenge-page] nil]]
+      (with-site {"/" homepage "/sitemap.xml" [200 sitemap] "/blog/article" [200 article-page]}
+        (fn [base-url _]
+          (is (= 1 (count (:results (core/get-feed base-url {:method :sitemap :throw? true} {})))))))))
+
+  (testing "a robots.txt that fails does not hide it either"
+    (with-site {"/robots.txt" nil "/" [200 "<html></html>"] "/sitemap.xml" [200 sitemap] "/blog/article" [200 article-page]}
+      (fn [base-url _]
+        (is (= 1 (count (:results (core/get-feed base-url {:method :sitemap :throw? true} {}))))))))
+
+  (testing "a homepage that was not the url asked for is not the reason a feed is missing"
+    (doseq [homepage [[404 "gone"] [403 challenge-page] nil]]
+      (with-site {"/" homepage "/blog" [200 "<html><body><p>Nothing yet</p></body></html>"]}
+        (fn [base-url requests]
+          (is (nil? (core/get-feed (str base-url "/blog") {:method :sitemap :throw? true} {})))
+          (is (= ["/robots.txt" "/" "/sitemap.xml"] (dedupe @requests)))
+          (is (nil? (core/get-feed (str base-url "/blog") {:throw? true} {})))))))
+
+  (testing "without any sitemap the homepage's failure is raised"
+    (with-site {"/" [403 challenge-page]}
+      (fn [base-url requests]
+        (is (= :challenge (:super-rss/error (raised #(core/get-feed base-url {:method :sitemap :throw? true} {})))))
+        (is (= ["/robots.txt" "/" "/sitemap.xml"] @requests))
+        (is (= :challenge (:super-rss/error (raised #(core/get-feed (str base-url "/") {:method :sitemap :throw? true} {}))))))))
+
+  (testing "no sitemap on a healthy site is not a failure"
+    (with-site {"/" [200 "<html></html>"]}
+      (fn [base-url _]
+        (is (nil? (core/get-feed base-url {:method :sitemap :throw? true} {})))))))
+
+(defn- sitemap-of
+  "A sitemap listing `paths`, newest first."
+  [paths]
+  (str "<?xml version=\"1.0\"?><urlset>"
+       (string/join (map-indexed (fn [i path]
+                                   (format "<url><loc>%%s%s</loc><lastmod>2026-05-%02d</lastmod></url>" path (- 28 i)))
+                                 paths))
+       "</urlset>"))
+
+(defn- crawl
+  "Run :sitemap on a site listing the articles `path->page`, in that order.
+   Returns the entries, links reduced to their path, and the articles requested."
+  [& path->page]
+  (with-site (into {"/" [200 "<html></html>"]
+                    "/sitemap.xml" [200 (sitemap-of (take-nth 2 path->page))]}
+                   (map vec (partition 2 path->page)))
+    (fn [base-url requests]
+      (let [feed (core/get-feed base-url {:method :sitemap :throw? true} {})]
+        {:entries (map #(update % :link string/replace base-url "") (:results feed))
+         :requests (filter #(string/starts-with? % "/blog/") @requests)}))))
+
+(deftest unreadable-article-test
+  (testing "an article that exists but cannot be read is kept, titled after its URL"
+    (doseq [page [[403 challenge-page] [403 "Forbidden"] [429 "Slow down"] [500 "Oops"] [503 "Later"]]]
+      (testing page
+        (is (= [{:title "First Post" :description nil :link "/blog/first-post" :published-date #inst "2026-05-28"}
+                {:title "An article" :description "About it" :link "/blog/second-post" :published-date #inst "2026-05-27"}]
+               (:entries (crawl "/blog/first-post" page
+                                "/blog/second-post" [200 article-page])))))))
+  (testing "an article that is gone, or does not answer, is left out"
+    (doseq [page [[404 "Not found"] [410 "Gone"] nil]]
+      (testing page
+        (is (= ["/blog/second-post"]
+               (map :link (:entries (crawl "/blog/first-post" page
+                                           "/blog/second-post" [200 article-page])))))))))
+
+(deftest sitemap-crawl-limit-test
+  (let [paths (fn [prefix n] (map #(str "/blog/" prefix "-" %) (range n)))
+        pages (fn [paths page] (interleave paths (repeat page)))
+        live (paths "live" 40)]
+    (testing "a healthy sitemap costs 3 article requests"
+      (let [{:keys [entries requests]} (apply crawl (pages live [200 article-page]))]
+        (is (= (take 3 live) (map :link entries)))
+        (is (= (take 3 live) requests))))
+    (testing "dead articles do not hide the ones behind them"
+      (let [dead (paths "dead" 5)
+            {:keys [entries requests]} (apply crawl (concat (pages dead [404 "Not found"])
+                                                            (pages live [200 article-page])))]
+        (is (= (take 3 live) (map :link entries)))
+        (is (= (concat dead (take 3 live)) requests))))
+    (testing "a sitemap of dead articles is given up on after 10"
+      (let [dead (paths "dead" 20)
+            {:keys [entries requests]} (apply crawl (pages dead [404 "Not found"]))]
+        (is (empty? entries))
+        (is (= (take 10 dead) requests))))))
+
+(deftest challenged-homepage-test
+  (with-site {"/" [403 challenge-page]}
+    (fn [base-url _]
+      (testing "every strategy reports the challenge"
+        (let [error (raised #(core/get-feed (str base-url "/") {:throw? true} {}))]
+          (is (= [:challenge 403] ((juxt :super-rss/error :status) error)))
+          (is (= [[:find-rss-url :challenge] [:sitemap :challenge] [:smart-links :challenge] [:flat-smart-links :challenge]]
+                 (map (juxt :method :super-rss/error) (:errors error))))))
+      (testing "it is swallowed by default"
+        (is (nil? (core/get-feed (str base-url "/") {} {})))))))

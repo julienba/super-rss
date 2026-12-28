@@ -142,7 +142,7 @@
   (testing "what the real HTTP clients raise for a domain that does not resolve"
     ; .invalid is reserved (RFC 2606), so only a resolver that answers for every domain
     ; would resolve it
-    (doseq [method [:direct-rss :find-rss-url]]
+    (doseq [method [:direct-rss :find-rss-url :sitemap]]
       (testing method
         (let [e (try (sut/get-feed "https://super-rss.invalid/feed" {:method method :throw? true} {})
                      (catch Exception e e))]
