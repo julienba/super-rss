@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as string]
             [clojure.test :refer [is deftest testing]]
+            [super-rss.impl.common-test :as common-test]
             [super-rss.impl.smart-links :as sut]
             [super-rss.impl.flat-smart-links :as flat-sut]
             [super-rss.html :as rss.html]))
@@ -306,6 +307,30 @@
       ;; Verify that we still get some valid results
       (is (pos? (count all-links))
           "Should still return some valid links"))))
+
+(deftest pagination-link?-test
+  (testing "by URL"
+    (doseq [url common-test/pagination-urls]
+      (is (sut/pagination-link? url "Some title") url))
+    (doseq [url common-test/article-urls]
+      (is (not (sut/pagination-link? url "Some title")) url)))
+  (testing "by title"
+    (doseq [title ["Next" "Older posts" "2" "Page 2"]]
+      (is (sut/pagination-link? "http://a.com/blog/some-article" title) title))
+    (is (not (sut/pagination-link? "http://a.com/blog/some-article" nil)))))
+
+(deftest dated-urls-test
+  (testing "articles with a date or a number in their URL are found, pagination and archives are not"
+    (let [articles ["/blog/2024/05/my-post" "/blog/2024/04/another-post" "/blog/10-tips-for-x"]
+          others ["/blog/2024/05/" "/blog/2" "/blog/page/3/" "/blog?page=4"]
+          body (str "<ul>"
+                    (string/join (map #(format "<li><a href=\"%s\">Title of the page %s</a></li>" % %)
+                                      (concat articles others)))
+                    "</ul>")
+          expected (sort (map #(str "http://company.com" %) articles))]
+      (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body "http://company.com/blog"))]
+        (is (= expected (sort (map :link (sut/poor-man-rss-html "http://company.com/blog")))))
+        (is (= expected (sort (map :link (flat-sut/flat-poor-man-rss-html "http://company.com/blog")))))))))
 
 (deftest flat-poor-man-rss-html-test
   (testing "extract articles from beehiiv-style isolated containers using URL-to-title extraction"

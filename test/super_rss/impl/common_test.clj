@@ -1,5 +1,6 @@
 (ns super-rss.impl.common-test
-  (:require [clojure.test :refer [is deftest]]
+  (:require [clojure.string :as string]
+            [clojure.test :refer [deftest is testing]]
             [super-rss.impl.common :as sut]))
 
 (deftest cleanup-urls-test
@@ -40,6 +41,72 @@
   (is (empty? (sut/cleanup-urls "http://a.com/" ["http://a.com/insights/2"
                                                  "http://a.com/insights/3"]))
       "Filter out insights pagination URLs"))
+
+;; Shared with `smart-links/pagination-link?`, which filters on the same pattern
+(def pagination-urls
+  ["http://a.com/blog/2"
+   "http://a.com/blog/2/"
+   "http://a.com/blog/2?sort=asc"
+   "http://a.com/news/2"
+   "http://a.com/insights/2"
+   "http://a.com/articles/2"
+   "http://a.com/posts/2"
+   "http://a.com/p/2"
+   "http://a.com/page/3/"
+   "http://a.com/blog/page/3/?sort=asc"
+   "http://a.com/BLOG/Page/3"
+   "http://a.com/page-2"
+   "http://a.com/page-2/"
+   "http://a.com/p-2"
+   "http://a.com/blog?page=2"
+   "http://a.com/blog/?page=2&sort=asc"
+   "http://a.com/2"
+   "http://a.com/blog/page/2.html"
+   "http://a.com/blog/page/3/index.html"
+   "http://a.com/page-2.html"
+   ; Archives by date list articles, they are not one
+   "http://a.com/blog/2024"
+   "http://a.com/blog/2024/05/"
+   "http://a.com/blog/2024/05/17"])
+
+(def article-urls
+  ["http://a.com/blog/2024/05/my-post"
+   "http://a.com/blog/2024/05/17/my-post/"
+   "http://a.com/blog/10-tips-for-x"
+   "http://a.com/news/2024-in-review"
+   "http://a.com/articles/12345/my-post"
+   "http://a.com/posts/3d-printing"
+   "http://a.com/p/5-ideas"
+   "http://a.com/page-2-of-my-life"
+   "http://a.com/blog/top-10"
+   "http://a.com/story/12345/"
+   "http://a.com/articles/12345.html"])
+
+(deftest pagination-url-test
+  (testing "pagination and archives are left out"
+    (doseq [url pagination-urls]
+      (is (empty? (sut/cleanup-urls "http://a.com/" [url])) url)))
+  (testing "a number elsewhere in the URL of an article is fine"
+    (doseq [url article-urls]
+      (is (= [url] (sut/cleanup-urls "http://a.com/" [url])) url)))
+  (testing "a very long numeric path is matched without overflowing the stack"
+    (let [url (str "http://a.com/blog" (string/join (repeat 20000 "/1")))]
+      (is (empty? (sut/cleanup-urls "http://a.com/" [url])))
+      (is (= [(str url "/post")] (sut/cleanup-urls "http://a.com/" [(str url "/post")]))))))
+
+(deftest cleanup-urls-with-pagination-test
+  (let [cleanup (fn [& paths]
+                  (->> (map #(str "http://a.com" %) paths)
+                       (sut/cleanup-urls "http://a.com/")
+                       (map #(subs % (count "http://a.com")))))]
+    (testing "pagination tells that a small blog is one"
+      (doseq [page ["/blog/?page=2" "/blog/page-2" "/blog/page/2"]]
+        (is (= ["/blog/one-post" "/blog/two-post"]
+               (cleanup "/blog/one-post" "/blog/two-post" page "/pricing-plans" "/our-customers"))
+            page)))
+    (testing "pagination alone does not hide the articles living elsewhere"
+      (is (= ["/one-post" "/two-post"]
+             (cleanup "/one-post" "/two-post" "/blog/2" "/blog/3" "/blog?page=4" "/blog/page-5"))))))
 
 (deftest blog-url?-test
   (is (sut/blog-url? "http://example.com/blog/my-post")

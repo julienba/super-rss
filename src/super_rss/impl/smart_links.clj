@@ -12,19 +12,7 @@
 (defn pagination-link?
   "Check if a link is a pagination link based on URL pattern and text"
   [href title]
-  (let [href-lower (string/lower-case href)
-        title-lower (string/lower-case (or title ""))
-        pagination-url-patterns [#"/page/\d+"
-                                 #"/p/\d+"
-                                 #"/posts/\d+"
-                                 #"/articles/\d+"
-                                 #"/blog/\d+"
-                                 #"/news/\d+"
-                                 #"/insights/\d+"
-                                 #"/\d+$"
-                                 #"/page-\d+"
-                                 #"/p-\d+"
-                                 #"\?page=\d+"]
+  (let [title-lower (string/lower-case (or title ""))
         pagination-text-patterns [#"^next\s*[→>]?$"
                                   #"^previous\s*[←<]?$"
                                   #"^page\s*\d+$"
@@ -37,7 +25,7 @@
                                   #"^earlier\s*posts?$"
                                   #"^later\s*posts?$"]]
     (or
-     (some #(re-find % href-lower) pagination-url-patterns)
+     (re-find common/pagination-url-pattern href)
      (some #(re-find % title-lower) pagination-text-patterns))))
 
 (defn find-all-links
