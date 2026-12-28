@@ -161,7 +161,7 @@
                       (find-sitemap-url base-url opts))
         data (cond
                (nil? sitemap-url)
-               (log/debug "Cannot find sitemap for %s" url)
+               (log/debugf "Cannot find sitemap for %s" url)
 
                ; TODO if it's a folder it might crash but let's implement it the next time
                ;; I encounter it or dig the protocol https://www.sitemaps.org/protocol.html

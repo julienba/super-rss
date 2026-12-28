@@ -1,10 +1,19 @@
 (ns super-rss.util-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [are deftest is]]
             [super-rss.util :as sut]))
 
 (deftest get-base-url-test
   (is (= "https://website.com" (sut/get-base-url "https://website.com/posts"))
-      "Base url is ending without '/'"))
+      "Base url is ending without '/'")
+  (are [expected url] (= expected (sut/get-base-url url))
+    "http://localhost:3000" "http://localhost:3000/posts?page=1"
+    "https://website.com:8443" "https://website.com:8443"
+    ; The default port is left out, as it is in most links
+    "https://website.com" "https://website.com:443/posts"
+    "http://website.com" "http://website.com:80/posts"
+    "https://website.com" "HTTPS://website.com/posts"
+    ; Relative links resolved against the page keep the case of its host
+    "https://Website.com" "https://Website.com/posts"))
 
 (deftest url->absolute-url-test
   (is (= "https://website.com/blog/1" (sut/url->absolute-url "https://website.com/" "/blog/1")))

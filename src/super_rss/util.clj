@@ -1,14 +1,15 @@
 (ns super-rss.util
-  (:require [clojure.string :as string])
-  (:import (java.net URI
-                     URL)))
+  (:import (java.net URL)))
 
-(defn get-base-url [website-url]
-  (let [host   (.getHost (URI. website-url))
-        prefix (if (string/starts-with? website-url "https://")
-                 "https://"
-                 "http://")]
-    (str prefix host)))
+(defn get-base-url
+  "Scheme, host and non-default port of an url, without a trailing `/`"
+  [website-url]
+  (let [url (URL. website-url)
+        port (.getPort url)]
+    (str (.getProtocol url) "://" (.getHost url)
+         ; -1 when the url names no port
+         (when-not (contains? #{-1 (.getDefaultPort url)} port)
+           (str ":" port)))))
 
 (defn url->absolute-url [root-url url]
   (if (re-matches #"^(javascript:|mailto:|tel:).*" url)
