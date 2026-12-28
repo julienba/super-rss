@@ -30,7 +30,7 @@ There are two HTTP clients, and they behave differently:
 
 `super-rss.error` turns failures into `:dns`, `:timeout`, `:http-status`, `:challenge`, `:parse` or `:unknown`. Callers use this to decide whether to retry, so a new failure mode belongs there. The README section "Telling failures apart" documents it for users.
 
-Test HTTP behaviour against a local server, as `http_test.clj` does.
+In tests, describe a website with `test-site/with-site`, which stubs `super-rss.http/get`. Use a local server, as `http_test.clj` does, only for the HTTP clients themselves: timeouts, encodings, and feeds read by `remus`.
 
 ## Known limits
 

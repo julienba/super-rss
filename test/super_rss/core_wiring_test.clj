@@ -4,41 +4,41 @@
   (:require [clojure.test :refer [deftest is testing]]
             [remus]
             [super-rss.core :as sut]
-            [super-rss.http]))
+            [super-rss.http]
+            [super-rss.test-site :as site]))
 
-(def ^:private challenge-response
-  {:status 403
-   :headers {"server" "cloudflare"
-             "cf-mitigated" "challenge"
-             "content-type" "text/html; charset=UTF-8"}
-   :body "<!DOCTYPE html><html><head><title>Just a moment...</title></head></html>"})
-
-(def ^:private feed-link-page
-  {:status 200
-   :headers {"content-type" "text/html"}
-   :body "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/feed\"></head><body></body></html>"})
-
-(defn- serving
-  "Answer the page with a <link> to the feed, and the feed itself with `feed-response`."
-  [feed-response]
-  (fn [url & _]
-    (if (re-find #"/feed" url)
-      feed-response
-      feed-link-page)))
+(defn- challenge-page
+  "A challenge recognised by its header alone"
+  [status]
+  [status "<html></html>" {"server" "cloudflare" "cf-mitigated" "challenge"}])
 
 (deftest challenge-is-classified-through-get-feed-test
   (testing "a bot challenge found while validating a discovered feed URL"
-    (with-redefs [super-rss.http/get (serving challenge-response)]
-      (testing "reaches the caller classified with :throw? true"
-        (let [e (try (sut/get-feed "https://example.com" {:method-options [:find-rss-url] :throw? true} {})
-                     (catch Exception e e))]
-          (is (instance? Exception e))
-          (is (= :challenge (:super-rss/error (ex-data e))))
-          (is (= 403 (:status (ex-data e))))
-          (is (= "https://example.com/feed" (:url (ex-data e))))))
+    (site/with-site {"/" "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/feed\"></head></html>"
+                     "/feed" (challenge-page 403)}
+      (fn [_]
+        (testing "reaches the caller classified with :throw? true"
+          (let [e (try (sut/get-feed site/url {:method-options [:find-rss-url] :throw? true} {})
+                       (catch Exception e e))]
+            (is (instance? Exception e))
+            (is (= :challenge (:super-rss/error (ex-data e))))
+            (is (= 403 (:status (ex-data e))))
+            (is (= "https://example.com/feed" (:url (ex-data e))))))
 
-      (testing "is still swallowed with the default :throw? false"
-        (is (nil? (sut/get-feed "https://example.com" {:method-options [:find-rss-url]} {})))))))
+        (testing "is still swallowed with the default :throw? false"
+          (is (nil? (sut/get-feed site/url {:method-options [:find-rss-url]} {}))))))))
+
+(deftest challenged-homepage-test
+  (site/with-site {"/" site/challenge}
+    (fn [_]
+      (testing "every strategy reports the challenge"
+        (let [error (try (sut/get-feed site/url {:throw? true} {})
+                         (catch Exception e (ex-data e)))]
+          (is (= [:challenge 403] ((juxt :super-rss/error :status) error)))
+          (is (= [[:find-rss-url :challenge] [:sitemap :challenge] [:smart-links :challenge] [:flat-smart-links :challenge]]
+                 (map (juxt :method :super-rss/error) (:errors error))))))
+      (testing "it is swallowed by default"
+        (is (nil? (sut/get-feed site/url {} {})))))))
 
 (deftest direct-rss-status-is-classified-test
   (testing "the non-2xx remus reports in a bare RuntimeException message survives as :http-status"
@@ -56,44 +56,39 @@
 
 (defn- direct-rss-failure
   "Run :direct-rss with remus raising `status` and the classification fetch answered by
-   `http-get`. Returns the ex-data raised, if any, and how many times it was fetched again."
-  [status http-get opts]
-  (let [fetches (atom 0)]
-    (with-redefs [remus/parse-url (fn [& _] (throw (remus-status-error status)))
-                  super-rss.http/get (fn [& args]
-                                       (swap! fetches inc)
-                                       (apply http-get args))]
-      (let [result (try (sut/get-feed "https://example.com/feed" (merge {:method :direct-rss} opts) {})
-                        (catch Exception e (ex-data e)))]
-        {:result result :fetches @fetches}))))
+   `page`. Returns the ex-data raised, if any, and how many times it was fetched again."
+  [status page opts]
+  (site/with-site {"/feed" page}
+    (fn [requests]
+      (with-redefs [remus/parse-url (fn [& _] (throw (remus-status-error status)))]
+        (let [result (try (sut/get-feed (str site/url "/feed") (merge {:method :direct-rss} opts) {})
+                          (catch Exception e (ex-data e)))]
+          {:result result :fetches (count @requests)})))))
 
 (deftest direct-rss-challenge-is-classified-test
   (testing "a status Cloudflare challenges with is fetched again to look at the headers"
     (doseq [status [403 429 503]]
-      (let [{:keys [result fetches]} (direct-rss-failure status
-                                                         (constantly (assoc challenge-response :status status))
-                                                         {:throw? true})]
+      (let [{:keys [result fetches]} (direct-rss-failure status (challenge-page status) {:throw? true})]
         (is (= :challenge (:super-rss/error result)))
         (is (= status (:status result)))
         (is (= "https://example.com/feed" (:url result)))
         (is (= 1 fetches)))))
 
   (testing "the original failure stands when the second fetch shows no challenge"
-    (doseq [[description http-get]
-            {"origin refusal" (constantly {:status 403 :headers {"server" "cloudflare"} :body "Forbidden"})
-             "another status" (constantly {:status 504 :headers {} :body ""})
-             "success" (constantly {:status 200 :headers {} :body "<rss></rss>"})
-             "timeout" (fn [& _] (throw (java.net.SocketTimeoutException. "timeout")))}]
+    (doseq [[description page] {"origin refusal" [403 "Forbidden" {"server" "cloudflare"}]
+                                "another status" [504 ""]
+                                "success" "<rss></rss>"
+                                "timeout" (java.net.SocketTimeoutException. "timeout")}]
       (testing description
-        (let [{:keys [result fetches]} (direct-rss-failure 403 http-get {:throw? true})]
+        (let [{:keys [result fetches]} (direct-rss-failure 403 page {:throw? true})]
           (is (= 1 fetches))
           (is (= :http-status (:super-rss/error result)))
           (is (= 403 (:status result)))))))
 
   (testing "no second request when it could not change the answer"
-    (is (= 0 (:fetches (direct-rss-failure 404 (constantly challenge-response) {:throw? true}))))
+    (is (= 0 (:fetches (direct-rss-failure 404 (challenge-page 404) {:throw? true}))))
     (is (= {:result nil :fetches 0}
-           (direct-rss-failure 403 (constantly challenge-response) {:throw? false})))))
+           (direct-rss-failure 403 (challenge-page 403) {:throw? false})))))
 
 (deftest dns-is-classified-test
   (testing "an unresolvable host reaches the caller as :dns"
