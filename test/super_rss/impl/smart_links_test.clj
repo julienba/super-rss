@@ -245,7 +245,17 @@
         (is (= (map #(str "Heading of level " %) (range 1 7))
                (->> (sut/poor-man-rss-html "http://company.com/blog")
                     (sort-by :link)
-                    (map :title))))))))
+                    (map :title)))))))
+  (testing "words in separate child nodes of a heading stay separated"
+    (doseq [heading ["<h2>Real title<br>second line</h2>"
+                     "<h2><span>Real title</span><span>second line</span></h2>"]]
+      (let [card (fn [n]
+                   (format "<div><a href=\"/blog/article-number-%s\">%s<p>Some longer description</p></a></div>" n heading))
+            body (str "<html><body><div>" (string/join (map card ["a" "b" "c"])) "</div></body></html>")]
+        (with-redefs [rss.html/fetch-hickory (fn [& _] (html->content-tree body "http://company.com/blog"))]
+          (is (= (repeat 3 "Real title second line")
+                 (map :title (sut/poor-man-rss-html "http://company.com/blog")))
+              heading))))))
 
 (deftest find-all-links-pagination-test
   (testing "filter out pagination links from find-all-links"

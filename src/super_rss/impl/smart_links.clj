@@ -126,7 +126,7 @@
   "Look for heading elements within the anchor"
   [anchor]
   (->> (html/select anchor heading-selector)
-       (map html/text)
+       (map rss.html/text)
        (map string/trim)
        (remove string/blank?)
        first))
@@ -138,7 +138,7 @@
         siblings (when anchor-parent (html/select anchor-parent heading-selector))
         children (html/select anchor heading-selector)]
     (->> (concat siblings children)
-         (map html/text)
+         (map rss.html/text)
          (map string/trim)
          (remove string/blank?)
          first)))
