@@ -56,16 +56,25 @@
     (when (and (= 200 status) (body-looks-like-xml? body))
       url)))
 
-(defn- find-sitemap-url [base-url opts]
-  (or (find-sitemap-url-in-robots base-url opts)
-      (try
-        (find-sitemap-url-in-html base-url opts)
-        (catch Exception e
-          ; A homepage that cannot be read says nothing about /sitemap.xml, but without
-          ; a sitemap there either, it is the reason none was found
-          (or (find-classic-sitemap-url base-url opts)
-              (throw e))))
-      (find-classic-sitemap-url base-url opts)))
+(defn- find-sitemap-url
+  "Look for a sitemap in robots.txt, in the homepage, then at the classic URL. A robots.txt or
+   a homepage that cannot be read does not stop the search. Without a sitemap, the failure of
+   the homepage is raised when it is the `url` asked for: about any other page it says nothing."
+  [url opts]
+  (let [base-url (util/get-base-url url)]
+    (or (try
+          (find-sitemap-url-in-robots base-url opts)
+          (catch Exception e
+            (log/infof "Cannot read robots.txt of %s: %s" base-url (ex-message e))))
+        (let [[sitemap-url failure] (try
+                                      [(find-sitemap-url-in-html base-url opts)]
+                                      (catch Exception e
+                                        (log/infof "Cannot read homepage %s: %s" base-url (ex-message e))
+                                        [nil e]))]
+          (or sitemap-url
+              (find-classic-sitemap-url base-url opts)
+              (when (and failure (= base-url (string/replace url #"/$" "")))
+                (throw failure)))))))
 
 (defn- parse-xml-string
   "Parse a sitemap body, or return nil when it is not XML or is malformed.
@@ -110,6 +119,10 @@
             sitemap-contents)))
 
 (def page-crawl-limit 3)
+
+(def ^:private page-attempt-limit
+  "Articles requested at most to find `page-crawl-limit` of them, as a sitemap can list dead ones"
+  10)
 
 (defn- url->title
   "Extract a title from a URL path"
@@ -159,6 +172,28 @@
              sitemap-data)
         sitemap-data))))
 
+(defn- gone? [status]
+  (contains? #{404 410} status))
+
+(defn- article-entry
+  "The feed entry of an article listed in the sitemap, or nil when there is nothing to show.
+   An article that answers with an error other than gone exists: it is described by what the
+   sitemap says of it."
+  [{:keys [url lastmod]} opts]
+  (try
+    (cond-> (rss.html/extract-html-meta url opts)
+      lastmod (assoc :published-date lastmod))
+    (catch Exception e
+      ; Sitemap can contains non-working page (404, redirect loop, etc)
+      (log/infof e "Fail to parse URL %s" url)
+      ; There is no status when the page did not answer at all
+      (when-let [status (:status (ex-data e))]
+        (when-not (gone? status)
+          {:title (url->title url)
+           :description nil
+           :published-date lastmod
+           :link url})))))
+
 (defn poor-man-rss
   "Try to create an RSS feed using the sitemap.
    Limitation:
@@ -168,7 +203,7 @@
   (let [base-url (util/get-base-url url)
         sitemap-url (if (string/ends-with? url ".xml")
                       url
-                      (find-sitemap-url base-url opts))
+                      (find-sitemap-url url opts))
         data (cond
                (nil? sitemap-url)
                (log/debugf "Cannot find sitemap for %s" url)
@@ -199,14 +234,11 @@
                                   (if-let [f (:already-ingest? handlers)]
                                     (f url)
                                     false)))
+                        ; `take` also makes sure the articles are fetched one by one: its result is
+                        ; never chunked, so no more than needed are requested
+                        (take page-attempt-limit)
+                        (keep #(article-entry % opts))
                         (take page-crawl-limit)
-                        (map (fn [{:keys [url lastmod]}]
-                               (try (cond-> (rss.html/extract-html-meta url opts)
-                                      lastmod (assoc :published-date lastmod))
-                                    (catch Exception e
-                                      ; Sitemap can contains non-working page (404, redirect loop, etc)
-                                      (log/infof e "Fail to parse URL %s" url)))))
-                        (remove nil?)
                         (cleanup-titles)))))]
     {:data data
      :url sitemap-url}))
