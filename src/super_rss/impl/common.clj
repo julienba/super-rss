@@ -57,7 +57,7 @@
 (defn- filed-by-date?
   "`/2026/my-post`, `/2026-12-08/my-post`, but not the archive `/2026/12/`"
   [url]
-  (re-find #"/(19|20)\d\d[/-].*[a-zA-Z]" (path url)))
+  (re-find #"/(19|20)\d\d[/-][^?]*[a-zA-Z]" (path url)))
 
 (defn cleanup-urls
   "Cleanup urls that are not intresting and not from the same domain.
