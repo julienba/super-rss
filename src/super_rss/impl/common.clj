@@ -32,13 +32,17 @@
   #"(?i)#|^/blog/|^blog/|^/news/|^news/|^/articles/|^articles/|^/insights|^insights|^/library/|^library/")
 
 (def pagination-url-pattern
-  "Matches `/blog/2`, `/page/3/`, `/page-2`, `?page=2`, and date archives such as `/blog/2024/05/`.
+  "Matches `/blog/2`, `/page/3/`, `/page-2.html`, `?page=2`, and date archives such as `/blog/2024/05/`.
    The number has to end the path: `/blog/2024/05/my-post` and `/blog/10-tips` are articles."
-  (re-pattern (str "(?i)/(page|p|posts|articles|blog|news|insights)(/\\d+)+/?(\\?.*)?$"
-                   "|/(page|p)-\\d+/?(\\?.*)?$"
+  (re-pattern (str "(?i)/(page|p|posts|articles|blog|news|insights)/\\d[\\d/]*(\\?.*)?$"
+                   ; A file is pagination only here, `/articles/12345.html` is an article
+                   "|/(page|p)[/-]\\d+(/index)?(\\.\\w+)?/?(\\?.*)?$"
                    "|\\?page=\\d+"
                    ; Outside of the sections above, `/story/12345/` is more likely an article
                    "|/\\d+$")))
+
+(defn- remove-pagination [urls]
+  (remove #(re-find pagination-url-pattern %) urls))
 
 (defn cleanup-urls
   "Cleanup urls that are not intresting and not from the same domain.
@@ -51,9 +55,9 @@
                          (filter #(string/starts-with? % root-url))
                          (remove #(re-find #"(?i)#|/author/|/terms-and-privacy/|/article$|/articles$|/blog$|/blog/$|/contact$|/contact/$|/news$|/news/$|/insights$|/insights/$|/tag$|/tag/$|/about$|/about-us$|/about-us/$|/privacypolicy|/terms-and-privacy/|javascript:|mailto:|all-posts$|all-posts/$|privacy-policy$"
                                            %))
-                         (remove #(re-find pagination-url-pattern %))
                          distinct)
         prefix-urls (filter #(re-find #"/blog/..*|/article/..*|/post..*|/news..*|/insights/..*" %) filter-urls)]
-    (if (<= 3 (count prefix-urls))
-      prefix-urls
-      filter-urls)))
+    ; Pagination is not an article, but it tells that a site has a blog
+    (or (when (<= 3 (count prefix-urls))
+          (seq (remove-pagination prefix-urls)))
+        (remove-pagination filter-urls))))
