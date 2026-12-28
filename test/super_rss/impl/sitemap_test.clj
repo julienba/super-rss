@@ -2,11 +2,9 @@
   (:require [clojure.instant :as instant]
             [clojure.string :as string]
             [clojure.test :refer [are deftest is testing]]
-            [super-rss.html]
-            [super-rss.http]
-            [super-rss.impl.common :as common]
+            [super-rss.core :as core]
             [super-rss.impl.sitemap :as sut]
-            [super-rss.robots-txt]))
+            [super-rss.test-site :as site]))
 
 (deftest test-url->title
   (testing "Extract title from URL with hyphens"
@@ -203,119 +201,6 @@
                                                        {:key "# Sitemaps", :value nil}
                                                        {:key "Sitemap", :value "https://dust.tt/sitemap.xml"}])))))
 
-(defn- parse-sitemap-entry
-  "Extract URL and lastmod from a sitemap entry."
-  [{:keys [content]}]
-  (let [url (->> content
-                 (filter #(= :loc (:tag %)))
-                 first
-                 :content
-                 first)
-        lastmod (->> content
-                     (filter #(= :lastmod (:tag %)))
-                     first
-                     :content
-                     first)]
-    {:url url
-     :lastmod (when lastmod
-                (try
-                  (instant/read-instant-date lastmod)
-                  (catch Exception _)))}))
-
-(defn- has-article-prefix?
-  "Check if a URL (without base URL) matches the article prefix pattern."
-  [base-url url-entry]
-  (when-let [url (:url url-entry)]
-    (re-find common/article-prefix (string/replace-first url base-url ""))))
-
-(defn- is-blog-url?
-  "Check if a URL is a valid blog URL."
-  [url-entry]
-  (when-let [url (:url url-entry)]
-    (common/blog-url? url)))
-
-(defn- non-nil-url?
-  "Check if URL entry has a non-nil URL."
-  [url-entry]
-  (some? (:url url-entry)))
-
-(def mock-insights-sitemap-xml
-  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
-  <urlset xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">
-    <url>
-      <loc>https://gamma.app/insights/</loc>
-      <lastmod>2024-01-15T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/insights/ai-powered-presentations</loc>
-      <lastmod>2024-01-20T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/insights/future-of-work</loc>
-      <lastmod>2024-01-25T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/insights/productivity-tips</loc>
-      <lastmod>2024-01-30T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/about</loc>
-      <lastmod>2024-01-10T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/contact</loc>
-      <lastmod>2024-01-10T10:00:00Z</lastmod>
-    </url>
-    <url>
-      <loc>https://gamma.app/insights/2</loc>
-      <lastmod>2024-01-15T10:00:00Z</lastmod>
-    </url>
-  </urlset>")
-
-(deftest test-sitemap-with-insights-urls
-  (testing "Sitemap with /insights/ URLs should be recognized and filtered correctly"
-    (let [base-url "https://gamma.app"
-          parsed-sitemap (#'sut/parse-xml-string mock-insights-sitemap-xml)
-          content-list (:content parsed-sitemap)
-          url-list (map parse-sitemap-entry content-list)]
-
-      (is (common/blog-url? "https://gamma.app/insights/ai-powered-presentations")
-          "/insights/ URLs should be recognized as blog URLs")
-      (is (not (common/blog-url? "https://gamma.app/insights/"))
-          "/insights/ root should not be recognized as blog URL")
-      (is (not (common/blog-url? "https://gamma.app/insights/2"))
-          "/insights/ pagination should not be recognized as blog URL")
-
-      (is (re-find common/article-prefix "/insights/ai-powered-presentations")
-          "article-prefix should match /insights URLs")
-
-      (let [sitemap-contents-filter (->> url-list
-                                         (filter non-nil-url?)
-                                         (filter #(has-article-prefix? base-url %)))
-            urls-prefixed? (< 2 (count sitemap-contents-filter))
-            clean-sitemap-contents (if urls-prefixed?
-                                     sitemap-contents-filter
-                                     url-list)
-            clean-sitemap-contents (->> clean-sitemap-contents
-                                        (remove nil?)
-                                        (filter non-nil-url?)
-                                        (filter is-blog-url?))]
-        (is (some #(= (:url %) "https://gamma.app/insights/ai-powered-presentations") clean-sitemap-contents)
-            "Should include /insights/ article URLs")
-        (is (some #(= (:url %) "https://gamma.app/insights/future-of-work") clean-sitemap-contents)
-            "Should include /insights/ article URLs")
-        (is (some #(= (:url %) "https://gamma.app/insights/productivity-tips") clean-sitemap-contents)
-            "Should include /insights/ article URLs")
-        (is (not-any? #(= (:url %) "https://gamma.app/insights/") clean-sitemap-contents)
-            "Should exclude /insights/ root URL")
-        (is (not-any? #(= (:url %) "https://gamma.app/insights/2") clean-sitemap-contents)
-            "Should exclude /insights/ pagination URLs")
-        (is (not-any? #(= (:url %) "https://gamma.app/about") clean-sitemap-contents)
-            "Should exclude non-article URLs")
-        (is (not-any? #(= (:url %) "https://gamma.app/contact") clean-sitemap-contents)
-            "Should exclude non-article URLs")))))
-
-
 (def ^:private wp-rocket-html
   "<!doctype html><html><head>
    <link rel=\"preload\" href=\"/style.css\" data-rocket-prefetch as=\"style\">
@@ -331,15 +216,13 @@
      <url><loc>https://example.com/blog/second</loc><lastmod>2026-03-04</lastmod></url>
    </urlset>")
 
-(defn- responding
-  "An `http/get` stub answering every URL with the given status/body."
-  [status body]
-  (fn [_url & _opts] {:status status :body body}))
+(defn- fetch-sitemap [page]
+  (site/with-site {"/sitemap.xml" page}
+    (fn [_] (#'sut/fetch-sitemap (str site/url "/sitemap.xml") {}))))
 
 (deftest fetch-sitemap-non-xml-test
   (testing "HTML served at a sitemap path yields nothing instead of throwing"
-    (are [body description] (nil? (with-redefs [super-rss.http/get (responding 200 body)]
-                                    (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {})))
+    (are [body description] (nil? (fetch-sitemap body))
       wp-rocket-html "WP Rocket page with an unquoted data-rocket-prefetch attribute"
       bare-ampersand-html "HTML page containing a bare &"
       "<!doctype html><html><head><meta charset=\"utf-8\"></head></html>" "HTML with an unterminated <meta>"
@@ -347,33 +230,24 @@
       "Not found" "plain text soft-404"))
 
   (testing "a body that opens like XML but is malformed yields nothing instead of throwing"
-    (is (nil? (with-redefs [super-rss.http/get (responding 200 "<?xml version=\"1.0\"?><urlset><url><loc>oops")]
-                (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {})))))
+    (is (nil? (fetch-sitemap "<?xml version=\"1.0\"?><urlset><url><loc>oops"))))
 
   (testing "a well-formed sitemap still parses, newest first"
-    (let [result (with-redefs [super-rss.http/get (responding 200 valid-sitemap)]
-                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))]
+    (let [result (fetch-sitemap valid-sitemap)]
       (is (= ["https://example.com/blog/second" "https://example.com/blog/first"]
              (map :url result)))
       (is (= (instant/read-instant-date "2026-03-04") (:lastmod (first result))))))
 
   (testing "a non-200 yields nothing"
-    (is (nil? (with-redefs [super-rss.http/get (responding 404 valid-sitemap)]
-                (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))))))
+    (is (nil? (fetch-sitemap [404 valid-sitemap])))))
 
 (deftest find-sitemap-url-fallback-test
-  (testing "the /sitemap.xml fallback is not accepted when the body is not XML"
-    (with-redefs [super-rss.robots-txt/get-robots-txt (constantly nil)
-                  super-rss.html/fetch (constantly nil)
-                  super-rss.http/get (responding 200 wp-rocket-html)]
-      (is (nil? (#'sut/find-sitemap-url "https://example.com" {})))))
-
-  (testing "the /sitemap.xml fallback is accepted when the body is XML"
-    (with-redefs [super-rss.robots-txt/get-robots-txt (constantly nil)
-                  super-rss.html/fetch (constantly nil)
-                  super-rss.http/get (responding 200 valid-sitemap)]
-      (is (= "https://example.com/sitemap.xml"
-             (#'sut/find-sitemap-url "https://example.com" {}))))))
+  (testing "/sitemap.xml is only accepted when its body is XML"
+    (are [body sitemap-url] (= sitemap-url
+                               (site/with-site {"/" "<html></html>" "/sitemap.xml" body}
+                                 (fn [_] (#'sut/find-sitemap-url site/url {}))))
+      wp-rocket-html nil
+      valid-sitemap "https://example.com/sitemap.xml")))
 
 (deftest fetch-sitemap-loc-less-entry-test
   (testing "a <url> with no <loc> is dropped rather than left to NPE downstream"
@@ -382,16 +256,15 @@
                     "  <url><lastmod>2026-01-02</lastmod></url>"
                     "  <url><loc>https://example.com/blog/first</loc></url>"
                     "</urlset>")
-          result (with-redefs [super-rss.http/get (responding 200 body)]
-                   (#'sut/fetch-sitemap "https://example.com/sitemap.xml" {}))]
+          result (fetch-sitemap body)]
       (is (= ["https://example.com/blog/first"] (map :url result)))))
 
   (testing "the sitemap index walk survives a loc-less entry"
     (let [index (str "<?xml version=\"1.0\"?><sitemapindex>"
                      "<sitemap><lastmod>2026-01-02</lastmod></sitemap>"
                      "</sitemapindex>")]
-      (is (empty? (with-redefs [super-rss.http/get (responding 200 index)]
-                    (#'sut/sitemap-url->sitemap-contents "https://example.com/sitemap.xml" {})))))))
+      (is (empty? (site/with-site {"/sitemap.xml" index}
+                    (fn [_] (doall (#'sut/sitemap-url->sitemap-contents "https://example.com/sitemap.xml" {})))))))))
 
 (deftest body-looks-like-xml?-test
   (testing "accepted openings"
@@ -410,3 +283,108 @@
       "Not found" "plain text"
       "" "empty body"
       nil "nil body")))
+
+(def ^:private article-page
+  "<html><head><title>An article | Site</title><meta name=\"description\" content=\"About it\"></head></html>")
+
+(defn- sitemap-of
+  "A sitemap listing `paths`, newest first."
+  [paths]
+  (str "<?xml version=\"1.0\"?><urlset>"
+       (string/join (map-indexed (fn [i path]
+                                   (format "<url><loc>%s%s</loc><lastmod>2026-05-%02d</lastmod></url>" site/url path (- 28 i)))
+                                 paths))
+       "</urlset>"))
+
+(defn- get-feed
+  "Run :sitemap on `path`, raising its failure."
+  [path]
+  (core/get-feed (str site/url path) {:method :sitemap :throw? true} {}))
+
+(defn- raised-error [f]
+  (try (f) :nothing-raised (catch Exception e (:super-rss/error (ex-data e)))))
+
+(defn- crawl
+  "Run :sitemap on a site listing the articles `path->page`, in that order.
+   Returns the entries, links reduced to their path, and the articles requested."
+  [& path->page]
+  (let [listed (map vec (partition 2 path->page))]
+    (site/with-site (into {"/" "<html></html>" "/sitemap.xml" (sitemap-of (map first listed))} listed)
+      (fn [requests]
+        (let [entries (mapv #(update % :link string/replace site/url "") (:results (get-feed "")))]
+          {:entries entries
+           :requests (filterv (set (map first listed)) @requests)})))))
+
+(deftest only-articles-are-crawled-test
+  (testing "section roots, pagination and other pages of a sitemap are not requested"
+    (let [articles ["/insights/ai-powered-presentations" "/insights/future-of-work" "/insights/productivity-tips"]
+          ; Listed first, so that the crawl limit is not what leaves them out
+          others ["/insights/" "/insights/2" "/about" "/contact"]]
+      (is (= articles
+             (:requests (apply crawl (interleave (concat others articles) (repeat article-page)))))))))
+
+(deftest unreadable-site-parts-test
+  (let [sitemap (sitemap-of ["/blog/gone" "/blog/article"])
+        site {"/" "<html></html>" "/sitemap.xml" sitemap "/blog/article" article-page}
+        links (fn [site] (site/with-site site (fn [_] (mapv :link (:results (get-feed ""))))))]
+    (testing "what cannot be read does not hide the article that can"
+      (are [description pages] (= ["https://example.com/blog/article"] (links (merge site pages)))
+        "an article is gone" {}
+        "challenged homepage" {"/" site/challenge}
+        "homepage without an answer" {"/" site/hang-up}
+        "robots.txt without an answer" {"/robots.txt" site/hang-up}))))
+
+(deftest no-sitemap-test
+  (testing "a homepage that was not the url asked for is not the reason a feed is missing"
+    (doseq [homepage [[404 "gone"] site/challenge site/hang-up]]
+      (site/with-site {"/" homepage "/blog" "<html><body><p>Nothing yet</p></body></html>"}
+        (fn [requests]
+          (is (nil? (get-feed "/blog")))
+          (is (= ["/robots.txt" "/" "/sitemap.xml"] @requests))
+          (is (nil? (core/get-feed (str site/url "/blog") {:throw? true} {})))))))
+
+  (testing "without any sitemap the homepage's failure is raised"
+    (site/with-site {"/" site/challenge}
+      (fn [requests]
+        (is (= :challenge (raised-error #(get-feed ""))))
+        (is (= ["/robots.txt" "/" "/sitemap.xml"] @requests))
+        (is (= :challenge (raised-error #(get-feed "/")))))))
+
+  (testing "no sitemap on a healthy site is not a failure"
+    (site/with-site {"/" "<html></html>"}
+      (fn [_] (is (nil? (get-feed "")))))))
+
+(deftest unreadable-article-test
+  (testing "an article that exists but cannot be read is kept, titled after its URL"
+    (doseq [page [site/challenge [403 "Forbidden"] [429 "Slow down"] [500 "Oops"] [503 "Later"]]]
+      (testing page
+        (is (= [{:title "First Post" :description nil :link "/blog/first-post" :published-date #inst "2026-05-28"}
+                {:title "An article" :description "About it" :link "/blog/second-post" :published-date #inst "2026-05-27"}]
+               (:entries (crawl "/blog/first-post" page
+                                "/blog/second-post" article-page)))))))
+  (testing "an article that is gone, or does not answer, is left out"
+    (doseq [page [[404 "Not found"] [410 "Gone"] site/hang-up]]
+      (testing page
+        (is (= ["/blog/second-post"]
+               (map :link (:entries (crawl "/blog/first-post" page
+                                           "/blog/second-post" article-page)))))))))
+
+(deftest crawl-limit-test
+  (let [paths (fn [prefix n] (map #(str "/blog/" prefix "-" %) (range n)))
+        pages (fn [paths page] (interleave paths (repeat page)))
+        live (paths "live" 40)]
+    (testing "a healthy sitemap costs 3 article requests"
+      (let [{:keys [entries requests]} (apply crawl (pages live article-page))]
+        (is (= (take 3 live) (map :link entries)))
+        (is (= (take 3 live) requests))))
+    (testing "dead articles do not hide the ones behind them"
+      (let [dead (paths "dead" 5)
+            {:keys [entries requests]} (apply crawl (concat (pages dead [404 "Not found"])
+                                                            (pages live article-page)))]
+        (is (= (take 3 live) (map :link entries)))
+        (is (= (concat dead (take 3 live)) requests))))
+    (testing "a sitemap of dead articles is given up on after 10"
+      (let [dead (paths "dead" 20)
+            {:keys [entries requests]} (apply crawl (pages dead [404 "Not found"]))]
+        (is (empty? entries))
+        (is (= (take 10 dead) requests))))))
