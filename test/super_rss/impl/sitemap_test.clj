@@ -319,7 +319,7 @@
   (testing "section roots, pagination and other pages of a sitemap are not requested"
     (let [articles ["/insights/ai-powered-presentations" "/insights/future-of-work" "/insights/productivity-tips"]
           ; Listed first, so that the crawl limit is not what leaves them out
-          others ["/insights/" "/insights/2" "/about" "/contact"]]
+          others ["/insights/" "/insights/2" "/about" "/contact" "/docs/blog/setup"]]
       (is (= articles
              (:requests (apply crawl (interleave (concat others articles) (repeat article-page)))))))))
 
@@ -376,6 +376,8 @@
     (testing "a healthy sitemap costs 3 article requests"
       (let [{:keys [entries requests]} (apply crawl (pages live article-page))]
         (is (= (take 3 live) (map :link entries)))
+        (is (= ["Live 0" "Live 1" "Live 2"] (map :title entries))
+            "articles that all have the same title are titled after their URL")
         (is (= (take 3 live) requests))))
     (testing "dead articles do not hide the ones behind them"
       (let [dead (paths "dead" 5)
