@@ -366,6 +366,20 @@
            (sort (map (juxt :link :title)
                       (scrape flat-sut/flat-poor-man-rss-html "/" (nested-cards 5))))))))
 
+(deftest share-link-test
+  (testing "a link to share an article in an app is neither a failure nor the link of the article"
+    (doseq [share ["whatsapp://send?text=Hello" "sms:?body=Hello" "mailto:?body=Hello"]
+            strategy [sut/poor-man-rss-html flat-sut/flat-poor-man-rss-html]]
+      (let [card (fn [path]
+                   (format "<li><a href=\"%s\">Title of the article</a> <a href=\"%s\">Share this article</a></li>" path share))
+            articles ["/blog/first-article" "/blog/second-article" "/blog/third-article"]]
+        (is (= articles
+               (links (scrape strategy "/blog" (str "<ul>" (string/join (map card articles)) "</ul>"))))
+            share))))
+  (testing "a malformed link does not make the whole page fail"
+    (doseq [strategy [sut/poor-man-rss-html flat-sut/flat-poor-man-rss-html]]
+      (is (= 3 (count (scrape strategy "/" (str (nested-cards 1) "<a href=\"http://[malformed\">Broken</a>"))))))))
+
 (deftest pagination-link?-test
   (testing "by URL"
     (doseq [url common-test/pagination-urls]

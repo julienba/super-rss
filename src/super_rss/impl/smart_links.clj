@@ -152,6 +152,8 @@
 (defn extract-feed-information [post-node]
   (let [anchors (->> (html/select post-node [:a])
                      (remove #(> min-length-anchor-href (count (get-in % [:attrs :href] ""))))
+                     ; Not a page, such as the mailto: or whatsapp: of a share button
+                     (filter #(re-find #"(?i)^https?:" (get-in % [:attrs :href] "")))
                      (remove #(re-find common/ignore-href-pattern (get-in % [:attrs :href] ""))))
         main-anchor (if (= 1 (count anchors))
                       (first anchors)

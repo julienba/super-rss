@@ -2,7 +2,7 @@
   (:require [clojure.string :as string]))
 
 (def ignore-href-pattern
-  (re-pattern "(?i)#|instagram|facebook|twitter|linkedin|/terms-and-privacy/|^/author|^/privacypolicy/|privacypolicy.html|^mailto:|^javascript:"))
+  (re-pattern "(?i)#|instagram|facebook|twitter|linkedin|/terms-and-privacy/|^/author|^/privacypolicy/|privacypolicy.html"))
 
 (def ^:private post-prefix #{"/post/"
                              "/blog/"
