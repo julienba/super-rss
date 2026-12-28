@@ -44,6 +44,21 @@
 (defn- remove-pagination [urls]
   (remove #(re-find pagination-url-pattern %) urls))
 
+(defn- path
+  "The url without its host, which can look like a section: https://news.example.com"
+  [url]
+  (string/replace-first url #"^https?://[^/]+" ""))
+
+(defn- in-section?
+  "Is this page under `/blog/`, `/news` and the like?"
+  [url]
+  (re-find #"/blog/..*|/article/..*|/post..*|/news..*|/insights/..*" (path url)))
+
+(defn- filed-by-date?
+  "`/2026/my-post`, `/2026-12-08/my-post`, but not the archive `/2026/12/`"
+  [url]
+  (re-find #"/(19|20)\d\d[/-][^?]*[a-zA-Z]" (path url)))
+
 (defn cleanup-urls
   "Cleanup urls that are not intresting and not from the same domain.
    URLs are expected to be absolutes"
@@ -56,8 +71,9 @@
                          (remove #(re-find #"(?i)#|/author/|/terms-and-privacy/|/article$|/articles$|/blog$|/blog/$|/contact$|/contact/$|/news$|/news/$|/insights$|/insights/$|/tag$|/tag/$|/about$|/about-us$|/about-us/$|/privacypolicy|/terms-and-privacy/|javascript:|mailto:|all-posts$|all-posts/$|privacy-policy$"
                                            %))
                          distinct)
-        prefix-urls (filter #(re-find #"/blog/..*|/article/..*|/post..*|/news..*|/insights/..*" %) filter-urls)]
+        section-urls (filter in-section? filter-urls)]
     ; Pagination is not an article, but it tells that a site has a blog
-    (or (when (<= 3 (count prefix-urls))
-          (seq (remove-pagination prefix-urls)))
+    (or (when (<= 3 (count section-urls))
+          ; The section can be a minor one, next to articles filed by date
+          (seq (remove-pagination (filter (some-fn in-section? filed-by-date?) filter-urls))))
         (remove-pagination filter-urls))))

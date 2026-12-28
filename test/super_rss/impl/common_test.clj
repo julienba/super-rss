@@ -108,6 +108,30 @@
       (is (= ["/one-post" "/two-post"]
              (cleanup "/one-post" "/two-post" "/blog/2" "/blog/3" "/blog?page=4" "/blog/page-5"))))))
 
+(deftest cleanup-urls-hostname-test
+  (testing "a hostname that reads like a section does not make every page of the site an article"
+    (doseq [host ["http://a.com" "http://news.a.com" "http://newsletter.io" "http://posthog.com" "http://post.a.com:8080" "http://2026-conf.com"]]
+      (let [urls (fn [& paths] (map #(str host %) paths))
+            articles (urls "/blog/first" "/news/second" "/posts/third")
+            others (urls "/pricing-plans" "/our-customers")]
+        (is (= articles (sut/cleanup-urls (str host "/") (concat others articles)))
+            host)
+        (is (= others (sut/cleanup-urls (str host "/") others))
+            "Without articles, every page is kept")))))
+
+(deftest cleanup-urls-dated-path-test
+  (testing "articles filed by date are kept next to the ones of a section, unlike the other pages"
+    (let [urls (fn [& paths] (map #(str "http://news.a.com" %) paths))
+          articles (urls "/2026/first-article" "/2026-12-08/second-article/" "/2026/12/08/third-article"
+                         "/2026/Dec/8/fourth-article" "/2026-12-08-fifth-article.html" "/1999/old-article?ref=home")
+          section (urls "/news-clip/one" "/news-clip/two" "/news-clip/three")
+          others (urls "/pricing-plans" "/2026/" "/2026/12/" "/2026-12-08/" "/2026/12/?ref=home" "/20265/a-product")]
+      (is (= (concat articles section)
+             (sut/cleanup-urls "http://news.a.com/" (concat others articles section))))
+      (is (= (concat others articles)
+             (sut/cleanup-urls "http://news.a.com/" (concat others articles)))
+          "Dates alone do not tell that the other pages are not articles"))))
+
 (deftest blog-url?-test
   (is (sut/blog-url? "http://example.com/blog/my-post")
       "Standard /blog/ prefix")
