@@ -47,15 +47,25 @@
   (when body
     (re-find #"(?i)^[\s\uFEFF]*(<\?xml|<urlset|<sitemapindex)" body)))
 
-(defn- find-sitemap-url [base-url {:keys [timeout] :as opts}]
+(defn- find-classic-sitemap-url
+  "Give a try to a classic sitemap URL"
+  [base-url {:keys [timeout]}]
+  (let [url (str base-url "/sitemap.xml")
+        {:keys [status body]} (http/get url {:throw-on-error false :timeout-ms timeout})]
+    ; Plenty of sites answer this path with their SPA shell or a soft-404 page
+    (when (and (= 200 status) (body-looks-like-xml? body))
+      url)))
+
+(defn- find-sitemap-url [base-url opts]
   (or (find-sitemap-url-in-robots base-url opts)
-      (find-sitemap-url-in-html base-url opts)
-      ; Give a try to a classic sitemap URL
-      (let [url (str base-url "/sitemap.xml")
-            {:keys [status body]} (http/get url {:throw-on-error false :timeout-ms timeout})]
-        ; Plenty of sites answer this path with their SPA shell or a soft-404 page
-        (when (and (= 200 status) (body-looks-like-xml? body))
-          url))))
+      (try
+        (find-sitemap-url-in-html base-url opts)
+        (catch Exception e
+          ; A homepage that cannot be read says nothing about /sitemap.xml, but without
+          ; a sitemap there either, it is the reason none was found
+          (or (find-classic-sitemap-url base-url opts)
+              (throw e))))
+      (find-classic-sitemap-url base-url opts)))
 
 (defn- parse-xml-string
   "Parse a sitemap body, or return nil when it is not XML or is malformed.

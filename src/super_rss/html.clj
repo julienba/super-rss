@@ -1,18 +1,27 @@
 (ns super-rss.html
   (:require [clojure.string :as string]
+            [super-rss.error :as error]
             [super-rss.http :as http]
             [net.cgrand.enlive-html :as html]
             [net.cgrand.xml :as xml]
             [super-rss.date :as date]
             [super-rss.hickory-zipper :as hickory-zipper]))
 
+(defn- fetch-body
+  "Fetch an url and return its body. An error page is not content: it is raised as a
+   classified exception, see `super-rss.error`."
+  [url headers {:keys [timeout]}]
+  (let [response (http/get url {:headers headers :timeout-ms timeout})]
+    (when (error/classify-response response)
+      (throw (error/response-error url response)))
+    (:body response)))
+
 (defn fetch
   "Fetch an url and return and enlive version of the body"
   ([url headers] (fetch url headers nil))
-  ([url headers {:keys [timeout]}]
-   (when-let [html (:body (http/get url {:headers headers :timeout-ms timeout}))]
-     (let [data (html/html-snippet html)]
-       data))))
+  ([url headers opts]
+   (when-let [body (fetch-body url headers opts)]
+     (html/html-snippet body))))
 
 (defn- body->content-tree [body root-url]
   (hickory-zipper/cleanup-anchors (hickory-zipper/string->zipper body) root-url))
@@ -20,8 +29,8 @@
 (defn fetch-hickory
   "Fetch an url and return and enlive version of the body"
   ([url http-headers] (fetch-hickory url http-headers nil))
-  ([url http-headers {:keys [timeout]}]
-   (when-let [body (:body (http/get url {:headers http-headers :timeout-ms timeout}))]
+  ([url http-headers opts]
+   (when-let [body (fetch-body url http-headers opts)]
      (body->content-tree body url))))
 
 
@@ -58,23 +67,33 @@
        (map #(subs % 0 (min 50 (count %))))
        (some #(when (date/str->date %) (date/str->date %)))))
 
+(defn- title+description [content]
+  {:title       (some-> (get-page-title content) string/trim clean-title)
+   :description (some-> (get-page-description content) string/trim)})
+
 (defn extract-simple-html-meta
-  "Return the title and description of a webpage"
+  "Return the title and description of a webpage, both nil when it answers with an HTTP error.
+   Raises when there is no answer at all."
   ([url] (extract-simple-html-meta url nil))
   ([url opts]
-   (let [data (fetch url {"User-Agent" "super-rss title+description-finder"} opts)]
-     {:title       (some-> (get-page-title data) string/trim clean-title)
-      :description (some-> (get-page-description data) string/trim)})))
+   (try
+     (title+description (fetch url {"User-Agent" "super-rss title+description-finder"} opts))
+     (catch Exception e
+       ; Only a response is classified by `fetch`, a network exception comes through as is
+       (if (error/classified? e)
+         {:title nil :description nil}
+         (throw e))))))
 
 (defn extract-html-meta
-  "Return the minimal expected element for a RSS feed: title, description, published-date, link"
+  "Return the minimal expected element for a RSS feed: title, description, published-date, link.
+   Raises when the page answers with an HTTP error."
   ([url] (extract-html-meta url nil))
   ([url opts]
-   (let [data        (fetch url {"User-Agent" "super-rss build-rss-from-html"} opts)
-         date        (get-page-date data)]
-     (merge (extract-simple-html-meta url opts)
-            {:published-date (when date (date/local-date->date date))
-             :link url}))))
+   (let [content (fetch url {"User-Agent" "super-rss build-rss-from-html"} opts)
+         date    (get-page-date content)]
+     (assoc (title+description content)
+            :published-date (when date (date/local-date->date date))
+            :link url))))
 
 (defn text
   "Returns the text value of a node join separated by a whitespace.
